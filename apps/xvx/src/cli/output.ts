@@ -1,6 +1,6 @@
 import { formatRuleCitations, toSarifLog } from "@xvx/core";
 import type { Diagnostic, RuleMetadata } from "@xvx/core";
-import { Console, Effect } from "effect";
+import { Console, Effect, Predicate } from "effect";
 import { CliOutput } from "effect/cli";
 
 /** Sends invalid invocation help and errors to stderr so stdout remains clean. */
@@ -14,6 +14,40 @@ export const usageToStderr = CliOutput.layerPresenter({
         })
       : CliOutput.defaultPresenter.present(event),
 });
+
+const describeCause = (cause: unknown) => {
+  const reason = Predicate.hasProperty(cause, "message")
+    ? cause.message
+    : cause;
+
+  if (!Predicate.isString(reason)) {
+    return "";
+  }
+
+  // WARNING: Vega-Lite includes the entire input in invalidSpec errors.
+  if (reason.startsWith("Invalid specification ")) {
+    return "Invalid specification. Expected a mark or composition.";
+  }
+
+  const [line = ""] = Bun.stripANSI(reason)
+    .trim()
+    .split(/[\r\n]/u, 1);
+
+  return line;
+};
+
+/** Prints one failure per input, including a readable cause without its stack. */
+export const printInputError = (uri: string, { cause, message }: Error) => {
+  const detail = describeCause(cause);
+  const separator = message.endsWith(".") ? " " : ": ";
+
+  const summary =
+    detail.length > 0 && detail !== message
+      ? `${message}${separator}${detail}`
+      : message;
+
+  return Console.error(`${uri}: ${summary}`);
+};
 
 const formatDiagnosticText = (item: Diagnostic, batch: boolean) => {
   const { line, path, selector, uri } = item.location;

@@ -3,14 +3,14 @@ import {
   RULE_CATALOG,
   ruleProfileSchema,
 } from "@xvx/core";
-import { Console, Effect, Layer } from "effect";
+import { Effect, Layer } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 
 import { version } from "../../package.json" with { type: "json" };
 import { BatchFailedError } from "./batch-failed-error.ts";
 import { InputError, resolveInput, validateStdin } from "./input.ts";
 import { LintFailedError } from "./lint-failed-error.ts";
-import { printDiagnostics, printRules } from "./output.ts";
+import { printDiagnostics, printInputError, printRules } from "./output.ts";
 
 const wrapSvgAsHtml = (svg: string) =>
   Effect.gen(function* prepareSvg() {
@@ -114,9 +114,7 @@ const checkCommand = Command.make(
 
             return yield* render(html, input.uri);
           }).pipe(
-            Effect.tapError((error) =>
-              Console.error(`${input.uri}: ${error.message}`)
-            )
+            Effect.tapError((error) => printInputError(input.uri, error))
           );
         })
       );

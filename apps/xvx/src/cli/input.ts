@@ -67,6 +67,9 @@ const fileFormat: (file: string) => InputFormat | null = (file) => {
 const invalidEncoding = (cause: unknown) =>
   new InputError({ cause, message: "Standard input is not valid UTF-8." });
 
+const stdinReadError = (cause: unknown) =>
+  new InputError({ cause, message: "Could not read standard input." });
+
 const readStdin = Effect.gen(function* readStandardInput() {
   const { stdin } = yield* Stdio;
   const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -74,10 +77,7 @@ const readStdin = Effect.gen(function* readStandardInput() {
   const parts: string[] = [];
   let size = 0;
   yield* stdin.pipe(
-    Stream.mapError(
-      (cause) =>
-        new InputError({ cause, message: "Could not read standard input." })
-    ),
+    Stream.mapError((error) => stdinReadError(error.cause ?? error)),
     Stream.runForEach((chunk) => {
       size += chunk.byteLength;
 
@@ -93,7 +93,8 @@ const readStdin = Effect.gen(function* readStandardInput() {
         catch: invalidEncoding,
         try: () => parts.push(decoder.decode(chunk, { stream: true })),
       });
-    })
+    }),
+    Effect.catchDefect((cause) => Effect.fail(stdinReadError(cause)))
   );
   parts.push(
     yield* Effect.try({ catch: invalidEncoding, try: () => decoder.decode() })
@@ -129,8 +130,11 @@ export const resolveInput = (
       : FileSystem.pipe(
           Effect.flatMap((fs) => fs.readFileString(file)),
           Effect.mapError(
-            (cause) =>
-              new InputError({ cause, message: "Could not read figure input." })
+            (failure) =>
+              new InputError({
+                cause: failure.cause ?? failure,
+                message: "Could not read figure input.",
+              })
           )
         );
 
