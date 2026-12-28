@@ -88,43 +88,196 @@ export const hasGeoAreaEncoding = (
   );
 };
 
-const FULL_CIRCLE = 2 * Math.PI - 1e-9;
+const TWO_PI = 2 * Math.PI;
+const OVERLAP_RATIO = 1e-12;
 
-const panelArcRange = (scene: Scene) => {
-  let sweep = 0;
-  let start = Number.POSITIVE_INFINITY;
+type AngleInterval = [number, number];
+
+interface PanelCoverage {
+  readonly intervals: readonly AngleInterval[];
+  readonly sweep: number;
+}
+
+const FULL_COVERAGE: PanelCoverage = {
+  intervals: [[0, TWO_PI]],
+  sweep: TWO_PI,
+};
+
+const wrapAngle = (angle: number) => ((angle % TWO_PI) + TWO_PI) % TWO_PI;
+
+const mergeIntervals = (raw: AngleInterval[]) => {
+  if (raw.length === 0) {
+    return null;
+  }
+
+  raw.sort(([a], [b]) => a - b);
+  const merged: AngleInterval[] = [];
+
+  for (const [lo, hi] of raw) {
+    const prev = merged.at(-1);
+
+    if (prev !== undefined && lo <= prev[1]) {
+      prev[1] = Math.max(prev[1], hi);
+    } else {
+      merged.push([lo, hi]);
+    }
+  }
+
+  const sweep = merged.reduce((sum, [lo, hi]) => sum + (hi - lo), 0);
+
+  return sweep > 0 ? { intervals: merged, sweep } : null;
+};
+
+const addArcInterval = (raw: AngleInterval[], lo: number, hi: number) => {
+  const span = hi - lo;
+
+  if (span <= 0) {
+    return false;
+  }
+
+  if (span >= TWO_PI) {
+    return true;
+  }
+
+  const start = wrapAngle(lo);
+  const end = wrapAngle(hi);
+
+  if (end > start) {
+    raw.push([start, end]);
+
+    return false;
+  }
+
+  if (end < start) {
+    raw.push([start, TWO_PI]);
+
+    if (end > 0) {
+      raw.push([0, end]);
+    }
+
+    return false;
+  }
+
+  return span > Math.PI;
+};
+
+const panelCoverage = (scene: Scene) => {
+  const raw: AngleInterval[] = [];
 
   for (const item of scene.items) {
     const a: unknown = "startAngle" in item ? item.startAngle : undefined;
     const b: unknown = "endAngle" in item ? item.endAngle : undefined;
 
-    if (!Predicate.isNumber(a) || !Predicate.isNumber(b)) {
+    if (
+      !Predicate.isNumber(a) ||
+      !Predicate.isNumber(b) ||
+      !Number.isFinite(a) ||
+      !Number.isFinite(b)
+    ) {
       return null;
     }
 
-    sweep += Math.abs(b - a);
-    start = Math.min(start, a, b);
+    if (addArcInterval(raw, Math.min(a, b), Math.max(a, b))) {
+      return FULL_COVERAGE;
+    }
   }
 
-  return sweep > 0 ? { start, sweep } : null;
+  return mergeIntervals(raw);
 };
 
-/** Detects sibling arc panels that split one circle across distinct start angles rather than independent pies or half-donuts. */
-export const isSplitPie = (scenes: readonly Scene[]) => {
-  const partial = scenes
-    .values()
-    .map(panelArcRange)
-    .filter(
-      (entry): entry is NonNullable<typeof entry> =>
-        entry !== null && entry.sweep < FULL_CIRCLE
-    )
-    .toArray();
+const panelsOverlap = (a: PanelCoverage, b: PanelCoverage) => {
+  let overlap = 0;
+  let i = 0;
+  let j = 0;
 
-  const [first] = partial;
+  while (i < a.intervals.length && j < b.intervals.length) {
+    const left = a.intervals[i];
+    const right = b.intervals[j];
 
-  return (
-    first !== undefined &&
-    partial.length > 1 &&
-    partial.some(({ start }) => start !== first.start)
-  );
+    if (left === undefined || right === undefined) {
+      break;
+    }
+
+    const shared = Math.min(left[1], right[1]) - Math.max(left[0], right[0]);
+
+    if (shared > 0) {
+      overlap += shared;
+    }
+
+    if (left[1] < right[1]) {
+      i += 1;
+    } else {
+      j += 1;
+    }
+  }
+
+  return overlap > OVERLAP_RATIO * Math.min(a.sweep, b.sweep);
+};
+
+const findSplitPanels = (
+  coverages: readonly (PanelCoverage | null)[],
+  covered: readonly number[]
+) => {
+  const split = new Set<number>();
+
+  for (let left = 0; left < covered.length; left += 1) {
+    const i = covered[left];
+    const a = i === undefined ? null : (coverages[i] ?? null);
+
+    if (i === undefined || a === null) {
+      continue;
+    }
+
+    for (let right = left + 1; right < covered.length; right += 1) {
+      const j = covered[right];
+
+      if (j === undefined || (split.has(i) && split.has(j))) {
+        continue;
+      }
+
+      const b = coverages[j] ?? null;
+
+      if (b !== null && !panelsOverlap(a, b)) {
+        split.add(i);
+        split.add(j);
+      }
+    }
+  }
+
+  return split;
+};
+
+/** Partitions sibling arc panels into independent panels and angularly disjoint split-pie panels. */
+export const partitionPiePanels = (scenes: readonly Scene[]) => {
+  const coverages = scenes.map(panelCoverage);
+  const covered: number[] = [];
+  let commonLo = 0;
+  let commonHi = TWO_PI;
+
+  for (const [index, coverage] of coverages.entries()) {
+    const first = coverage?.intervals[0];
+
+    if (first === undefined) {
+      continue;
+    }
+
+    covered.push(index);
+    commonLo = Math.max(commonLo, first[0]);
+    commonHi = Math.min(commonHi, first[1]);
+  }
+
+  const split =
+    covered.length > 1 && commonHi - commonLo <= OVERLAP_RATIO * TWO_PI
+      ? findSplitPanels(coverages, covered)
+      : new Set<number>();
+
+  const resolved: Scene[] = [];
+
+  for (const [index, scene] of scenes.entries()) {
+    if (!split.has(index)) {
+      resolved.push(scene);
+    }
+  }
+
+  return { hasSplit: split.size > 0, resolved };
 };

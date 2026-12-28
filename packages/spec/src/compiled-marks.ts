@@ -13,7 +13,7 @@ import type { DatasetLineage } from "./dataset-lineage.ts";
 import {
   channelsSchema,
   hasGeoAreaEncoding,
-  isSplitPie,
+  partitionPiePanels,
 } from "./mark-encoding.ts";
 import type { EndpointObject, ProductionRule } from "./mark-encoding.ts";
 
@@ -324,12 +324,12 @@ const inspectArc = (
       ? []
       : ctx.scenes.filter((scene): scene is Scene => scene !== undefined);
 
-    const split = !dataBlocked && isSplitPie(defined);
-    const counts = split ? [] : defined.map((scene) => scene.items.length);
+    const { hasSplit, resolved } = partitionPiePanels(defined);
+    const counts = resolved.map((scene) => scene.items.length);
 
     targets.pieMarks.push({
       blocked,
-      unresolved: blocked || split || defined.length < ctx.scenes.length,
+      unresolved: blocked || hasSplit || defined.length < ctx.scenes.length,
       sliceCount: extent(counts)[1] ?? null,
       panelCount: ctx.scenes.length,
       failingPanelCount: counts.filter((count) => count > MAX_PIE_SLICES)
