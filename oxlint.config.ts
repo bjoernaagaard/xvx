@@ -74,7 +74,7 @@ export default defineConfig({
       workspace: WORKSPACES["packages/core"],
     }),
     exempt(["packages/spec/src/offline-view.ts"], {
-      prototype: true,
+      prototypeAccess: true,
       workspace: WORKSPACES["packages/spec"],
     }),
   ],
