@@ -340,7 +340,7 @@ describe("offline limits", () => {
   );
 
   effectTest(
-    "limits cross products, encoded JSON rows, sampling and signal or oversized tick counts",
+    "limits cross products, encoded JSON rows, sampling and oversized tick counts",
     Effect.gen(function* limits() {
       const signals = [{ name: "n", value: 5 }];
       const axis = { scale: "size", orient: "left" };
@@ -419,7 +419,7 @@ describe("offline limits", () => {
           ],
         },
         {
-          signals,
+          signals: [{ name: "n", value: 60_000 }],
           scales: [scale],
           axes: [{ ...axis, tickCount: { signal: "n" } }],
         },

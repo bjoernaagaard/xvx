@@ -172,9 +172,9 @@ export const runVega = (compiled: Spec, raw: boolean) =>
         Effect.try({
           catch: evaluationError,
           try: () => {
-            checkScope(compiled, raw);
+            checkScope(compiled);
             const runtime = parse(compiled, {}, { ast: true });
-            const rowBudget = checkRuntime(runtime, raw);
+            const rowBudget = checkRuntime(runtime);
 
             return createOfflineView(
               runtime,
@@ -211,9 +211,14 @@ export const runVega = (compiled: Spec, raw: boolean) =>
 
       const rootProjections = new Map<string, string | null>();
 
+      const configured = compiled.config?.projection?.type ?? "mercator";
+
+      const defaultProjection = Predicate.isString(configured)
+        ? configured
+        : null;
+
       for (const proj of compiled.projections ?? []) {
-        const type =
-          proj.type ?? compiled.config?.projection?.type ?? "mercator";
+        const type = proj.type ?? defaultProjection;
 
         rootProjections.set(
           proj.name,
@@ -245,6 +250,7 @@ export const runVega = (compiled: Spec, raw: boolean) =>
           lineage: rootLineage,
           localData: new Set(),
           localScales: new Set(),
+          defaultProjection,
           projections: rootProjections,
           origins: new Map(
             (compiled.scales ?? []).map((scale) => [

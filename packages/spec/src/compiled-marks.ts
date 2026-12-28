@@ -83,13 +83,12 @@ export interface InheritedContext {
   readonly localScales: ReadonlySet<string>;
   readonly localData: ReadonlySet<string>;
   readonly lineage: DatasetLineage;
+  readonly defaultProjection: string | null;
   readonly projections: ReadonlyMap<string, string | null>;
   readonly origins: ReadonlyMap<string, number | string | null>;
   readonly scaleDatasets: ReadonlyMap<string, ReadonlySet<string>>;
   readonly scales: ReadonlyMap<string, string>;
 }
-
-const MAGNITUDE_SCALES = new Set(["linear", "pow", "sqrt", "symlog"]);
 
 const QUANTITATIVE_SCALES = new Set(["linear", "log", "pow", "sqrt", "symlog"]);
 
@@ -190,10 +189,7 @@ const inspectAxes = (
       continue;
     }
 
-    if (
-      Predicate.isString(scaleName) &&
-      MAGNITUDE_SCALES.has(ctx.scales.get(scaleName) ?? "")
-    ) {
+    if (Predicate.isString(scaleName)) {
       targets.bars.push({
         axis,
         blocked: isScaleBlocked(scaleName, dataName, ctx),
@@ -339,7 +335,7 @@ const groupProjections = (mark: CompiledMark, inherited: InheritedContext) => {
   const projections = new Map(inherited.projections);
 
   for (const proj of mark.projections ?? []) {
-    const type = proj.type ?? "mercator";
+    const type = proj.type ?? inherited.defaultProjection;
     projections.set(
       proj.name,
       Predicate.isString(type) ? type.toLowerCase() : null
@@ -398,6 +394,7 @@ export const collectCompiledTargets = (
 
     const ctx: InheritedContext = {
       raw: inherited.raw,
+      defaultProjection: inherited.defaultProjection,
       localScales: new Set([
         ...inherited.localScales,
         ...(rawMark.scales ?? []).map((scale) => scale.name),

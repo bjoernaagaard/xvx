@@ -152,17 +152,14 @@ describe("offline applicability", () => {
   );
 
   effectTest(
-    "preserves hover bars and excludes far-edge shading, nonzero reference intervals and signal brushes",
+    "preserves hover bars and excludes far-edge shading and signal brushes",
     Effect.gen(function* edges() {
       for (const range of ["height", [{ signal: "height" }, 0]]) {
         const chart = { data, scales: [{ ...scale, range }] };
 
         const good = yield* raw({
           ...chart,
-          marks: [
-            rect({ y: q, y2: { value: 0 } }),
-            rect({ y: q, y2: { scale: "q", value: 40 } }),
-          ],
+          marks: [rect({ y: q, y2: { value: 0 } })],
         });
 
         expect(good).toEqual([]);
@@ -204,6 +201,54 @@ describe("offline applicability", () => {
     })
   );
 
+  effectTest(
+    "abstains for nonzero scaled anchors and incomparable or dynamic origins",
+    Effect.gen(function* anchors() {
+      const size = { ...scale, domain: [34, 42] };
+      const height = { signal: "height" };
+
+      for (const [axis, y2] of [
+        [size, { scale: "q", value: 34 }],
+        [size, { scale: "q", value: 40 }],
+        [{ ...size, range: [100, 0] }, height],
+        [{ ...size, reverse: { signal: "false" } }, height],
+        [size, { value: 100 }],
+      ] as const) {
+        const result = yield* raw({
+          height: 100,
+          data,
+          scales: [axis],
+          marks: [rect({ y: q, y2 })],
+        });
+
+        expect(result).toMatchObject([
+          { ruleId: truncated.ruleId, outcome: "cantTell" },
+        ]);
+      }
+    })
+  );
+  effectTest(
+    "skips heatmap cells sized by band scale signals",
+    Effect.gen(function* heatmap() {
+      const result = yield* raw({
+        data,
+        scales: [
+          { name: "b", type: "band", domain: ["a", "b"], range: "width" },
+          { name: "y", type: "band", domain: ["x", "y"], range: "height" },
+        ],
+        marks: [
+          rect({
+            x: { field: "c", scale: "b" },
+            y: { field: "r", scale: "y" },
+            width: { signal: "bandwidth('b')" },
+            height: { signal: "bandwidth('y')" },
+          }),
+        ],
+      });
+
+      expect(result).toEqual([]);
+    })
+  );
   effectTest(
     "abstains for conditional, expression-driven, length-driven and signal-stack rects",
     Effect.gen(function* unresolved() {
@@ -299,6 +344,16 @@ describe("offline applicability", () => {
         truncated,
         { ruleId: "map/no-mercator-choropleth", outcome: "failed" },
       ]);
+
+      const configured = yield* raw({
+        ...base,
+        config: { projection: { type: "equalEarth" } },
+        marks: [
+          { type: "group", projections: [{ name: "map" }], marks: [map] },
+        ],
+      });
+
+      expect(configured).toEqual([]);
 
       const dynamic = yield* raw({
         ...base,
