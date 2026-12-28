@@ -1,5 +1,7 @@
 # XVX architecture
 
+> Browse the formatted architecture guide at **[bjoernaagaard.github.io/xvx/reference/architecture/](https://bjoernaagaard.github.io/xvx/reference/architecture/)**.
+
 XVX lints data figures across two deterministic artifact layers without inventing a custom intermediate representation (IR) or bespoke rule DSL.
 
 ## Two-engine design

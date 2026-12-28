@@ -1,0 +1,46 @@
+---
+title: Offline & Trust Boundaries
+description: Security guarantees, spec evaluation limits, static notebook boundaries, and caller-owned Playwright isolation.
+---
+
+import { Aside } from "@astrojs/starlight/components";
+
+XVX treats specs, notebooks, HTML documents, and SVG files passed to `xvx check` as untrusted input. See the full repository policy in [SECURITY.md](https://github.com/bjoernaagaard/xvx/blob/main/SECURITY.md).
+
+## Isolation guarantees
+
+- **Offline spec evaluation:** Spectral uses an empty `Resolver({ resolvers: {} })` (blocking remote and local `$ref`), and Vega runs with an offline `loader` that rejects HTTP and filesystem `data.url` requests with `cantTell`.
+- **AST-interpreted expressions:** Vega and Vega-Lite expressions run through `vega-interpreter` without `new Function`.
+- **Static notebooks:** `.ipynb` files are decoded as `nbformat` 4 JSON without starting a kernel or running code cells.
+- **Sandboxed offline Chrome (`xvx check`):** launches headless Chrome with `chromiumSandbox: true`, `offline: true`, all network routes aborted, and a 15-second `Effect.timeoutOrElse` per rendered target.
+- **Redacted errors:** rejected spec and notebook values are never repeated in stderr or SARIF `invocations`.
+- **Supply-chain & Pages OIDC:** `bunfig.toml` enforces exact pins and a 72-hour `minimumReleaseAge`. GitHub Actions workflows pin actions to full commit SHAs with least-privilege OIDC tokens (`pages: write` and `id-token: write` scoped strictly to the main-only Pages `deploy` job).
+
+## Spec evaluation limits
+
+<Aside type="caution" title="Hostile specs need external OS limits">
+  `xvx check` has no CPU or memory cap for synchronous Vega transforms or
+  regular expressions. When linting untrusted specs in shared CI or services,
+  run `xvx check` under external CPU, memory, and time limits.
+</Aside>
+
+| Construct | Limit | Scope |
+| --- | --: | --- |
+| Runtime operators, resolved `sequence` outputs, and parsed input rows | 50,000 | Shared total per View |
+| Interpreted expression work units | 2,000,000 | Per View |
+| `cross` transforms and crossed facets | 2,000,000 | Combinations (max 32 dimensions) |
+| `bin` `maxbins`, scale bin boundaries, `density` steps, numeric `tickCount` | 50,000 | Per transform or scale |
+| Explicit CVD palette check | 128 | Colors |
+
+Constructs that cannot be evaluated safely offline emit `cantTell` (`spec/incomplete-evaluation`): `force`, `wordcloud`, `contour`, `kde2d`, `isocontour`, custom `graticule`, `csv`/`tsv`/`dsv` and signal `format.type`, and numeric `range`/`timeSequence`/`utcSequence`.
+
+## Caller-owned page audits
+
+| Control | `xvx check` / `lintRenderedHtml` | `checkPage` / `checkFigure` / `lintRenderedPage` |
+| --- | --- | --- |
+| Browser launch flags & OS sandbox | XVX (`chromiumSandbox: true`) | Caller |
+| Network & route isolation | XVX (`offline: true`, all routes aborted) | Caller |
+| Navigation, cookies, CSP, lifecycle | XVX | Caller |
+| 15-second audit timeout | XVX | XVX |
+
+See [SECURITY.md#caller-owned-page-audits](https://github.com/bjoernaagaard/xvx/blob/main/SECURITY.md#caller-owned-page-audits) before auditing untrusted content on caller-owned pages.

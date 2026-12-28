@@ -1,5 +1,7 @@
 # Polyglot and Playwright recipes
 
+> Browse the formatted guides with interactive tabs at **[bjoernaagaard.github.io/xvx/integrations/playwright/](https://bjoernaagaard.github.io/xvx/integrations/playwright/)**.
+
 Every command and snippet below was verified against a packed `xvx-lint` tarball in clean-room projects. Each recipe assumes `xvx` is on `PATH` (for example after `bun add -g xvx-lint`, or by invoking `./node_modules/.bin/xvx` or `bunx xvx-lint`), along with Google Chrome for rendered HTML and SVG checks.
 
 ## CLI batching and standard input

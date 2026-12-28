@@ -1,0 +1,45 @@
+---
+import { RULE_CATALOG, formatRuleCitations } from "@xvx/core";
+
+interface Props {
+  readonly domain: string;
+}
+
+const { domain } = Astro.props;
+const rules = RULE_CATALOG.filter((rule) => rule.domain === domain);
+---
+
+{
+  rules.map((rule) => {
+    const citations = formatRuleCitations(rule.id);
+
+    return (
+      <article class="xvx-rule-card" id={rule.id.replace("/", "-")}>
+        <h3>
+          <code>{rule.id}</code>
+        </h3>
+        <p>{rule.summary}</p>
+        <div class="xvx-rule-meta">
+          <span class="xvx-pill">engine: {rule.layer}</span>
+          <span class="xvx-pill">severity: {rule.defaultSeverity}</span>
+          <span class="xvx-pill">strength: {rule.strength}</span>
+          <span class="xvx-pill">profiles: {rule.profiles.join(", ")}</span>
+        </div>
+        <dl>
+          <dt>Applies to</dt>
+          <dd>{rule.applicability}</dd>
+          <dt>Expectation</dt>
+          <dd>{rule.expectation}</dd>
+          <dt>Remediation</dt>
+          <dd>{rule.remediation}</dd>
+          {citations.length > 0 && (
+            <>
+              <dt>Citations</dt>
+              <dd>{citations}</dd>
+            </>
+          )}
+        </dl>
+      </article>
+    );
+  })
+}

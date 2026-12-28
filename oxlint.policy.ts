@@ -26,9 +26,30 @@ interface WorkspaceImports {
   readonly external: readonly string[];
   readonly internal: readonly string[];
   readonly testExternal?: readonly string[];
+  readonly testInternal?: readonly string[];
 }
 
 const WORKSPACES = {
+  "apps/docs": {
+    external: [
+      "@astrojs/markdown-satteri",
+      "@astrojs/starlight",
+      "astro",
+      "astro-mermaid",
+      "satteri",
+      "starlight-links-validator",
+      "starlight-llms-txt",
+    ],
+    internal: ["core"],
+    testExternal: [
+      "bun:test",
+      "effect",
+      "effect/testing",
+      "node:path",
+      "playwright",
+    ],
+    testInternal: ["render", "spec"],
+  },
   "apps/xvx": {
     external: ["@effect/platform-bun", "effect"],
     internal: ["core", "render", "spec"],
@@ -354,12 +375,20 @@ const workspaceOverrides = Object.entries<WorkspaceImports>(WORKSPACES).flatMap(
           spawn: true,
           testing: true,
           timers: true,
-          workspace: workspace.testExternal
-            ? {
-                ...workspace,
-                external: [...workspace.external, ...workspace.testExternal],
-              }
-            : workspace,
+          workspace:
+            workspace.testExternal || workspace.testInternal
+              ? {
+                  ...workspace,
+                  external: [
+                    ...workspace.external,
+                    ...(workspace.testExternal ?? []),
+                  ],
+                  internal: [
+                    ...workspace.internal,
+                    ...(workspace.testInternal ?? []),
+                  ],
+                }
+              : workspace,
         }),
       },
     ];

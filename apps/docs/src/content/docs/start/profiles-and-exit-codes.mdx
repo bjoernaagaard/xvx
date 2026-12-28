@@ -1,0 +1,63 @@
+---
+title: Profiles, Outcomes & Exits
+description: Control which rules run in CI using profiles, four-state ACT outcomes, and deterministic exit codes.
+---
+
+import DiagnosticBox from "../../../components/diagnostic-box.astro";
+import { CLI_DIAGNOSTICS } from "../../../fixtures/cli-outputs.ts";
+
+XVX avoids uncalibrated heuristic scores. Each rule belongs to explicit profiles, reports a W3C Accessibility Conformance Testing (ACT) four-state outcome, and maps to deterministic exit codes.
+
+## Profiles
+
+Pass `--profile <name>` to `xvx check`, `xvx rules`, `checkPage`, or `checkFigure`.
+
+| Profile | Focus | Typical use |
+| --- | --- | --- |
+| `default` | Core chart integrity, color perception, maps, time-series, layout, tables, dashboards, and SVG accessibility | Standard CI gate |
+| `analytical` | Analytical accuracy, adding contested checks such as `multiples/consistent-facet-scales` | Data analysis notebooks and exploratory reports |
+| `publication` | Editorial, typography, layout, and accessibility rules together | Papers, Quarto reports, and public articles |
+| `accessibility` | WCAG 2.2 `axe-core` rules, SVG text contrast, color-vision-deficiency palettes, and label overlap | Accessibility compliance suites |
+| `strict` | Every built-in rule enabled | Maximum scrutiny |
+
+### Contested rules stay opt-in
+
+Author disagreements live in profiles. For example, `multiples/consistent-facet-scales` stays off in `default` and turns on in `analytical`, `publication`, and `strict`. Running `--profile strict` on an independent-scale small-multiple spec produces:
+
+<DiagnosticBox
+  fixture="facets-fail.vl.json"
+  profile="strict"
+  output={CLI_DIAGNOSTICS.facetsFail}
+/>
+
+## Four-state ACT outcomes
+
+Every diagnostic uses one of four W3C ACT 1.1 outcomes:
+
+| Outcome | Emitted in reports | Meaning |
+| --- | --- | --- |
+| `passed` | Omitted | Rule ran and found zero defects |
+| `inapplicable` | Omitted | Artifact sits outside the rule's narrowed applicability scope |
+| `failed` | Emitted (`error` or `warning`) | Confirmed violation |
+| `cantTell` | Emitted (`note`, non-blocking) | Truth cannot be established offline (e.g., blocked external data URL, raster-only notebook output, path-outlined SVG text) |
+
+## Exit codes and batch precedence
+
+In multi-file batches, exit precedence is strictly `3 > 1 > 0`:
+
+```text
+if CLI flags or arguments are invalid
+  exit 2
+if any input failed to read, decode, or execute
+  exit 3
+if any diagnostic has outcome == "failed" and severity == "error"
+  exit 1
+exit 0
+```
+
+| Code | Meaning |
+| --: | --- |
+| `0` | Zero blocking (`error`) failures (warnings and `cantTell` notes allowed) |
+| `1` | One or more blocking (`error`) lint failures |
+| `2` | Invalid CLI usage |
+| `3` | Input read failure, unknown extension, malformed JSON/notebook, or engine failure |

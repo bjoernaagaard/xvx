@@ -1,0 +1,77 @@
+---
+title: Rules Catalog
+description: All 19 built-in XVX rules generated directly from @xvx/core with applicability, expectations, remediations, and citations.
+---
+
+import DiagnosticBox from "../../../components/diagnostic-box.astro";
+import FigureCompare from "../../../components/figure-compare.astro";
+import RuleCatalog from "../../../components/rule-catalog.astro";
+import barFailSvg from "../../../fixtures/bar-fail.svg?raw";
+import barPassSvg from "../../../fixtures/bar-pass.svg?raw";
+import { CLI_DIAGNOSTICS } from "../../../fixtures/cli-outputs.ts";
+import contrastFailSvg from "../../../fixtures/contrast-fail.svg?raw";
+import contrastPassSvg from "../../../fixtures/contrast-pass.svg?raw";
+
+XVX renders every rule card below directly from `RULE_CATALOG` in `@xvx/core` at build time. Dynamic WCAG 2.2 checks emitted by `axe-core` are documented separately on [axe-core WCAG Rules](/xvx/reference/axe-rules/).
+
+## Charts
+
+<FigureCompare
+  failTitle="chart/bar-zero-baseline"
+  failSvg={barFailSvg}
+  failCaption="Truncating the y-axis to [34, 42] inflates a 1.17x difference into a 4.0x visual bar ratio."
+  passTitle="Zero baseline restored"
+  passSvg={barPassSvg}
+  passCaption="Including 0 preserves proportional bar length encoding."
+/>
+
+<DiagnosticBox fixture="bar-fail.vl.json" output={CLI_DIAGNOSTICS.barFail} />
+
+<RuleCatalog domain="charts" />
+
+## Color & Perception
+
+<FigureCompare
+  failTitle="perception/svg-text-contrast"
+  failRule="perception/svg-text-contrast"
+  failSvg={contrastFailSvg}
+  failCaption="Light gray #dddddd text on white delivers 1.36:1 contrast, failing WCAG 2.2 AA (4.5:1)."
+  passTitle="High-contrast label"
+  passSvg={contrastPassSvg}
+  passCaption="Slate #0f172a text on white exceeds 17:1 contrast."
+/>
+
+<DiagnosticBox
+  fixture="contrast-fail.svg"
+  output={CLI_DIAGNOSTICS.contrastFail}
+/>
+
+<RuleCatalog domain="perception" />
+
+## Small Multiples
+
+<RuleCatalog domain="multiples" />
+
+## Time-Series
+
+<RuleCatalog domain="time-series" />
+
+## Maps
+
+<RuleCatalog domain="maps" />
+
+## Layout & Inspectability
+
+<RuleCatalog domain="layout" />
+
+## Tables & Typography
+
+<RuleCatalog domain="tables" />
+
+## Dashboards
+
+<RuleCatalog domain="dashboards" />
+
+## Accessibility
+
+<RuleCatalog domain="accessibility" />

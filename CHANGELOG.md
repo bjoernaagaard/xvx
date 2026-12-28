@@ -4,6 +4,15 @@ All notable changes to XVX are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2] - 2026-12-28
+
+### Added
+
+- **Documentation site (`@xvx/docs`, GitHub Pages):**
+  - Added private Layer 2 workspace `apps/docs` built on Astro 7 (`7.5.3`) and Starlight (`0.43.4`), publishing guides, visual before/after rule comparisons, live catalog-generated rule and bibliography pages (`@xvx/core`), Pagefind search, and agent-ready `/llms.txt` and `/llms-full.txt` at `https://bjoernaagaard.github.io/xvx/`.
+  - Added `.github/workflows/docs.yml` with pinned action SHAs, build-time link validation (`starlight-links-validator`), CLI output parity checks, and offline headless Chrome self-audits (`@xvx/render` + `@xvx/spec`) in light/dark themes at 1280px and 390px viewports.
+  - Added root `CONTRIBUTING.md`, updated `README.md`, `apps/xvx/README.md`, `package.json` `homepage`, and `apps/xvx/package.json` description/keywords.
+
 ## [0.3.1] - 2026-12-28
 
 ### Fixed

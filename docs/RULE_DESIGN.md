@@ -1,5 +1,7 @@
 # Rule design and corpus synthesis
 
+> Browse the live 19-rule catalog and 21-source bibliography at **[bjoernaagaard.github.io/xvx/reference/rules/](https://bjoernaagaard.github.io/xvx/reference/rules/)**.
+
 XVX synthesizes original, mechanizable visualization rules informed by 19 foundational works on charts, tables, time-series, dashboards, maps, networks, explanatory multiples, perception, and typography, plus W3C WCAG 2.2 and Chartability.
 
 ## Copyright and provenance boundary

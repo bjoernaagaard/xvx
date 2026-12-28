@@ -1,0 +1,41 @@
+---
+interface Props {
+  readonly failCaption: string;
+  readonly failRule?: string;
+  readonly failSvg: string;
+  readonly failTitle: string;
+  readonly passCaption: string;
+  readonly passSvg: string;
+  readonly passTitle: string;
+}
+
+const {
+  failCaption,
+  failRule,
+  failSvg,
+  failTitle,
+  passCaption,
+  passSvg,
+  passTitle,
+} = Astro.props;
+---
+
+<div class="xvx-compare not-content">
+  <figure class="xvx-panel" data-xvx-expect-fail={failRule}>
+    <div class="xvx-panel-header">
+      <span class="xvx-status xvx-status-fail">Fail</span>
+      <span>{failTitle}</span>
+    </div>
+    <div class="xvx-svg-frame" set:html={failSvg} />
+    <figcaption class="xvx-panel-caption">{failCaption}</figcaption>
+  </figure>
+
+  <figure class="xvx-panel">
+    <div class="xvx-panel-header">
+      <span class="xvx-status xvx-status-pass">Pass</span>
+      <span>{passTitle}</span>
+    </div>
+    <div class="xvx-svg-frame" set:html={passSvg} />
+    <figcaption class="xvx-panel-caption">{passCaption}</figcaption>
+  </figure>
+</div>

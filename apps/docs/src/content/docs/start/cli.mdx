@@ -1,0 +1,62 @@
+---
+title: CLI, Batching & Stdin
+description: Check multiple specs, notebooks, HTML files, and SVGs in one command or pipe figures through standard input.
+---
+
+`xvx check` accepts one or more file paths plus `-` for standard input. Chrome launches lazily once per command and only when an input requires browser rendering.
+
+## Lazy engine dispatch
+
+```text
+xvx check <inputs...>
+  ├── .vl.json / .vg.json / .json  ──▶ @xvx/spec (offline, zero browser)
+  ├── .ipynb                       ──▶ saved output dispatcher
+  │     ├── Vega-Lite / Vega MIME  ──▶ @xvx/spec
+  │     ├── SVG / HTML MIME        ──▶ shared offline Chrome (@xvx/render)
+  │     └── raster image/* only    ──▶ cantTell render/uninspectable-figure
+  └── .html / .htm / .svg          ──▶ shared offline Chrome (@xvx/render)
+```
+
+## Supported file extensions
+
+| Extension | Engine behavior |
+| --- | --- |
+| `.vl.json` | Vega-Lite specification |
+| `.vg.json` | Raw Vega v5 or v6 specification |
+| `.json` | Raw Vega when `$schema` uses a Vega v5 or v6 URL; Vega-Lite otherwise |
+| `.ipynb` | Saved outputs of an `nbformat` 4 Jupyter notebook (cells never execute) |
+| `.html`, `.htm`, `.svg` | Rendered HTML or SVG figure in offline headless Chrome |
+
+Any unknown extension fails immediately with exit code `3` before reading files or launching Chrome.
+
+## Batch multiple figures
+
+```bash
+# Mix specs, notebooks, HTML, and SVG in one invocation
+xvx check chart.vl.json chart.vg.json report.ipynb figure.svg --format sarif
+```
+
+Batch mode shares one scoped headless Chrome session across every HTML and SVG input. One failing or malformed input records an error without discarding diagnostics from valid neighbors.
+
+## Standard input (`-`)
+
+Piping through `-` requires `--input-format <svg|html|vl.json|vg.json|ipynb>`. XVX enforces strict UTF-8 decoding and a 16 MiB byte cap while reading, rejecting the first byte over 16 MiB without waiting for EOF.
+
+```bash
+cat chart.svg | xvx check - --input-format svg --stdin-filename sales.svg
+cat chart.vl.json | xvx check - --input-format vl.json --stdin-filename sales.vl.json
+cat chart.vg.json | xvx check - --input-format vg.json --stdin-filename sales.vg.json
+cat report.ipynb | xvx check - --input-format ipynb --stdin-filename report.ipynb
+```
+
+When `--stdin-filename` is omitted, diagnostics use `stdin.<format>`.
+
+## Output formats
+
+| Flag | Format | Best for |
+| --- | --- | --- |
+| `--format text` (default) | Human-readable diagnostics with `Why`, `Fix`, and `Ref` lines | Local terminal runs |
+| `--format json` | Flat JSON array of diagnostics | Scripts and coding agents |
+| `--format sarif` | OASIS SARIF 2.1.0 log with `invocations` notifications | GitHub Code Scanning and IDE integrations |
+
+Continue to [Profiles, Outcomes & Exits](/xvx/start/profiles-and-exit-codes/) to configure CI gates.

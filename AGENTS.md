@@ -12,7 +12,8 @@ Use Bun's built-in CLI directly. Never shadow `bun check`, `bun lint`, or `bun f
 | Check format only | `bun fmt --check` |
 | Lint (warnings fail) | `bun lint --deny-warnings` |
 | Typecheck (Bun + Effect) | `bun run typecheck` (`bun check -b`, `bunx --bun effect-tsgo tsc -b --force`) |
-| Test one package + dependents | `bun run --filter "...@xvx/<package>" test` |
+| Test one runtime package + dependents | `bun run --filter "...@xvx/<package>" test` |
+| Build and self-audit docs site | `bun --filter @xvx/docs verify` |
 | Test a single file | `bun test <path/to/file.test.ts>` |
 | Bundle CLI | `bun run build` (`bun install --frozen-lockfile && bun run verify:build`) |
 | Full pre-push gate (exit 0 required) | `bun run verify` |
@@ -38,12 +39,12 @@ Never build custom parsers, rule engines, spatial indices, color-math libraries,
 Do not add disable comments, weaken config, or add files to exemption overrides:
 
 - **`oxlint.config.ts` + `oxlint.policy.ts` (`bun lint --deny-warnings`):** enforces `ultracite/oxlint/core`, `ultracite/oxlint/anti-slop`, `@interfere/landmines`, package layer boundaries, external module allowlists, Effect runtime edges, Schema decoder chokepoint, and Bun native APIs.
-- **`tsconfig.base.json` (`bunx --bun effect-tsgo`):** enforces strict Effect 4.2.2 diagnostics as errors across all workspaces (`DOM` lib is restricted to `@xvx/render`).
+- **`tsconfig.base.json` (`bunx --bun effect-tsgo`):** enforces strict Effect 4.2.2 diagnostics as errors across all workspaces (`DOM` lib in `tsconfig.json` is restricted to `@xvx/render`; private `@xvx/docs` inherits `DOM` types transitively from Astro).
 - **Toolchain regression suite:** every new lint or `effect-tsgo` ban must have a planted negative test in [toolchain.test.ts](apps/xvx/src/testing/toolchain.test.ts) or [package-plants.ts](apps/xvx/src/testing/package-plants.ts).
 - **Hooks & CI:** `.pre-commit-config.yaml` guards commits (`forbid-copyrighted-sources`, `pre-commit-hooks`, `bun fmt --check`, `bun lint --deny-warnings`) and pushes (`bun run verify`); `.github/workflows/ci.yml` runs the same gate in CI.
 
 ## Packages and copyright boundary
 
-- Layer order ([docs/PACKAGE_LAYERS.md](docs/PACKAGE_LAYERS.md)): `0 @xvx/core` <- `1 @xvx/spec, @xvx/render` <- `2 xvx-lint` (`apps/xvx`).
-- Package guides: [core](packages/core/AGENTS.md), [spec](packages/spec/AGENTS.md), [render](packages/render/AGENTS.md), [cli](apps/xvx/AGENTS.md).
+- Layer order ([docs/PACKAGE_LAYERS.md](docs/PACKAGE_LAYERS.md)): `0 @xvx/core` <- `1 @xvx/spec, @xvx/render` <- `2 xvx-lint` (`apps/xvx`), `@xvx/docs` (`apps/docs`, private).
+- Package guides: [core](packages/core/AGENTS.md), [spec](packages/spec/AGENTS.md), [render](packages/render/AGENTS.md), [cli](apps/xvx/AGENTS.md), [docs](apps/docs/AGENTS.md).
 - `/sources/` holds local copyrighted reference texts and is excluded by `.gitignore`, `.ignore`, and the `forbid-copyrighted-sources` pre-commit hook. Never copy book text or long quotes into the repository; publish only synthesized original rules and bibliographic citations.

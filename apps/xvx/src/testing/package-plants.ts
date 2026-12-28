@@ -98,10 +98,11 @@ const reexport = (name: string) => `export { value } from "${name}";
 `;
 
 const FORBIDDEN = {
-  "apps/xvx": ["unlisted"],
-  "packages/core": ["render", "spec", "unlisted"],
-  "packages/render": ["spec", "unlisted"],
-  "packages/spec": ["render", "unlisted"],
+  "apps/docs": ["render", "spec", "unlisted"],
+  "apps/xvx": ["docs", "unlisted"],
+  "packages/core": ["docs", "render", "spec", "unlisted"],
+  "packages/render": ["docs", "spec", "unlisted"],
+  "packages/spec": ["docs", "render", "unlisted"],
 };
 
 const graphPlants = Object.entries(FORBIDDEN).flatMap(([folder, targets]) =>
@@ -215,6 +216,8 @@ const testingPlants: readonly PackagePlant[] = [
 }));
 
 const externalPlants: readonly PackagePlant[] = [
+  ["apps/docs/src/plants/app.ts", "xvx-lint"],
+  ["apps/docs/src/plants/playwright.ts", "playwright"],
   ["apps/xvx/src/plants/playwright.ts", "playwright"],
   ["packages/core/src/plants/app.ts", "xvx-lint"],
   ["packages/render/src/plants/app.ts", "xvx-lint/playwright"],
@@ -402,6 +405,17 @@ export const input = Stdio.pipe(Effect.map((io) => io.stdin));
     file: `packages/${folder}/src/clean/to-core.ts`,
     source: reexport("@xvx/core"),
   })),
+  {
+    file: "apps/docs/src/clean/to-core.ts",
+    source: reexport("@xvx/core"),
+  },
+  {
+    file: "apps/docs/src/clean/audit.test.ts",
+    source: `export { value as renderValue } from "@xvx/render";
+
+export { value as specValue } from "@xvx/spec";
+`,
+  },
   {
     file: "packages/core/src/clean/colorjs.ts",
     source: reexport("colorjs.io"),
