@@ -12,7 +12,7 @@ Layer 1 rendered HTML/SVG figure linter. May import `@xvx/core` only (never `@xv
 - `src/inspect-dom.ts`: orchestrates Playwright `page.evaluate` calls across `dom-collect.ts`, `figure-checks.ts`, and `svg-underlay.ts`.
 - `src/svg-underlay.ts`: SVG geometry hit-testing (`SVGGeometryElement.isPointInFill`), clip-path resolution, and underlay paint classification.
 - `src/render-checks.ts`: label overlap (`rbush` + 4-corner SAT), SVG text contrast/rotation, numeric table alignment/tabular-nums, viewport overflow, and offline-resource checks.
-- `src/page-audit.ts`: `lintRenderedPage` auditing a caller-owned Playwright `Page` (optionally scoped by `rootSelector`) with a 15-second timeout, `axe-core` `svg-img-alt` configuration, and main-frame `window.axe` restoration.
+- `src/page-audit.ts`: `lintRenderedPage` auditing a caller-owned Playwright `Page` or `Frame` (optionally scoped by `rootSelector`) with a 15-second timeout, `axe-core` `svg-img-alt` configuration, and `window.axe` restoration on the audited frame. A `Page` uses `AxeBuilder`; a `Frame` runs `axe-core` directly in its own document and reports nested frames as `cantTell` `a11y/frame-tested`.
 - `src/lint-rendered.ts`: creates an `offline: true`, route-aborted, 15-second time-bounded Playwright context around `lintRenderedPage` for standalone HTML/SVG inputs.
 - `src/render-error.ts`: `RenderLintError` tagged error (`launch`, `load`, `axe`, `inspect`, `timeout`).
 
@@ -20,4 +20,4 @@ Layer 1 rendered HTML/SVG figure linter. May import `@xvx/core` only (never `@xv
 
 - Never pass `--no-sandbox` to Chrome, and never remove `offline: true` or `context.route("**/*", ...)` abort isolation from `lintRenderedHtml`.
 - Never reimplement checks already owned by `axe-core` (`svg-img-alt`, `td-has-header`, `th-has-data-cells`, HTML `color-contrast`, etc.).
-- Add both failing and clean adversarial fixtures in `src/lint-rendered.test.ts` or `src/page-audit.test.ts` for every new check.
+- Add both failing and clean adversarial fixtures in `src/lint-rendered.test.ts` or `src/page-audit.test.ts` for every new check. Cover `Frame` behavior in `src/frame-audit.test.ts`.

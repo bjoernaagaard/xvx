@@ -10,6 +10,24 @@ import {
   toSarifLog,
 } from "../index.ts";
 
+const encodeUri = (uri: string) =>
+  toSarifLog(
+    [
+      {
+        citation: "Wilke (2019), Ch. 17",
+        fix: "Start the axis at zero.",
+        location: { uri },
+        message: "Bar chart baseline excludes zero.",
+        outcome: "failed",
+        ruleId: "chart/bar-zero-baseline",
+        severity: "error",
+        why: "Bars encode magnitude by length from a baseline.",
+      },
+    ],
+    "0.1.0"
+  ).runs[0]?.results?.[0]?.locations?.[0]?.physicalLocation?.artifactLocation
+    ?.uri;
+
 describe("core perceptual, geometric, schema, and SARIF checks", () => {
   test("measures WCAG 2.2 and APCA contrast with alpha compositing and handles invalid colors", () => {
     const high = measureContrast("#111111", "#ffffff");
@@ -121,5 +139,23 @@ describe("core perceptual, geometric, schema, and SARIF checks", () => {
         ],
       },
     ]);
+  });
+
+  test("keeps notebook cell fragments verbatim while encoding the artifact path", () => {
+    expect(encodeUri("chart.ipynb#cell=2&output=0")).toBe(
+      "chart.ipynb#cell=2&output=0"
+    );
+    expect(encodeUri("my dir/chart#1.ipynb#cell=12&output=3")).toBe(
+      "my%20dir/chart%231.ipynb#cell=12&output=3"
+    );
+    expect(encodeUri("a#cell=1&output=2/b c.svg")).toBe(
+      "a%23cell%3D1%26output%3D2/b%20c.svg"
+    );
+    expect(encodeUri("a.ipynb#cell=x&output=2")).toBe(
+      "a.ipynb%23cell%3Dx%26output%3D2"
+    );
+    expect(encodeUri("a.ipynb#cell=0&output=0#cell=1&output=2")).toBe(
+      "a.ipynb%23cell%3D0%26output%3D0#cell=1&output=2"
+    );
   });
 });
