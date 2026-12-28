@@ -42,23 +42,19 @@ export const collectSvgUnderlayCandidates = ({
       return "uncertain" as const;
     }
 
-    let testPoint = basePoint;
-    const consolidated = child.transform.baseVal.consolidate();
+    // WARNING: SVGTransformList.consolidate() rewrites the caller's transform attribute, so multiply the matrices instead.
+    const transforms = child.transform.baseVal;
+    let localMatrix = new DOMMatrix();
 
-    if (consolidated !== null) {
-      const localMatrix = consolidated.matrix;
-
-      const localDet =
-        localMatrix.a * localMatrix.d - localMatrix.b * localMatrix.c;
-
-      if (!Number.isFinite(localDet) || Math.abs(localDet) <= DET_EPSILON) {
-        return "outside" as const;
-      }
-
-      testPoint = basePoint.matrixTransform(localMatrix.inverse());
+    for (let index = 0; index < transforms.length; index += 1) {
+      localMatrix = localMatrix.multiply(transforms.getItem(index).matrix);
     }
 
-    return child.isPointInFill(testPoint)
+    if (!isInvertible(localMatrix)) {
+      return "outside" as const;
+    }
+
+    return child.isPointInFill(basePoint.matrixTransform(localMatrix.inverse()))
       ? ("inside" as const)
       : ("outside" as const);
   };
@@ -130,7 +126,7 @@ export const collectSvgUnderlayCandidates = ({
     let effectiveOpacity = 1;
     let clippedUncertain = false;
 
-    for (const ancestor of scope.ancestorsOf(candidate)) {
+    for (const ancestor of scope.boxAncestorsOf(candidate)) {
       const ancestorStyle = getComputedStyle(ancestor);
       const op = Number(ancestorStyle.opacity);
 

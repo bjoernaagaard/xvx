@@ -19,7 +19,8 @@ import { RenderLintError } from "./render-error.ts";
 const SVG_TEXT_TAG = /^<text[\s>]/iu;
 const RENDER_TIMEOUT = Duration.seconds(15);
 
-const AXE_SOURCE = `${axe.source}\n;window.axe.configure({ rules: [{ id: "svg-img-alt", selector: "svg:not([aria-hidden=true]):not([role=presentation]):not([role=none]):not(button svg):not(a svg):not([role=img] svg):not([role=graphics-document] svg)" }] });`;
+// Upstream: axe-core adds a window "message" listener on every injection and never removes it; both run modes used here exchange no frame messages, so replacing the messenger closes that listener at once.
+const AXE_SOURCE = `${axe.source}\n;window.axe.configure({ rules: [{ id: "svg-img-alt", selector: "svg:not([aria-hidden=true]):not([role=presentation]):not([role=none]):not(button svg):not(a svg):not([role=img] svg):not([role=graphics-document] svg)" }] });\n;window.axe.frameMessenger({ open: () => undefined, post: () => false });`;
 
 export interface LintRenderedPageOptions {
   /** CSS selector for the audited container(s); omit it to audit the whole document. */
@@ -56,9 +57,13 @@ const detachCallerAxe = () => {
   const value: unknown =
     descriptor?.configurable === false ? window.axe : undefined;
 
-  Reflect.deleteProperty(window, "axe");
+  if (!Reflect.deleteProperty(window, "axe")) {
+    Reflect.set(window, "axe", undefined);
+  }
 
-  return { descriptor, value };
+  const isLocked = Object.hasOwn(window, "axe") && window.axe !== undefined;
+
+  return { descriptor, isLocked, value };
 };
 
 const restoreCallerAxe = ({
@@ -87,10 +92,18 @@ const auditPage = (page: Page, rootSelector?: string) =>
         const roots = await resolveAuditRoots(page, rootSelector);
         await roots.dispose();
 
+        stage = "axe";
         const callerAxe = await page.evaluateHandle(detachCallerAxe);
 
         try {
-          stage = "axe";
+          if (await callerAxe.evaluate(({ isLocked }) => isLocked)) {
+            throw new RenderLintError({
+              cause:
+                "window.axe is locked by the page and cannot be replaced for the audit",
+              stage: "axe",
+            });
+          }
+
           const axeResults = await runAxe(page, rootSelector);
           stage = "inspect";
           const extracted = await inspectRenderedDom(page, rootSelector);
@@ -144,6 +157,7 @@ const toAxeDiagnostics = (axeResults: AxeResults, uri: string) => {
           (node) =>
             !(
               item.id === "color-contrast" &&
+              node.target.length <= 1 &&
               SVG_TEXT_TAG.test(node.html.trim())
             )
         )
@@ -171,7 +185,7 @@ const toAxeDiagnostics = (axeResults: AxeResults, uri: string) => {
 /**
  * Audits the current state of a caller-owned Playwright page with axe-core plus the XVX geometry, contrast, typography, table, and layout checks.
  *
- * The page is never navigated, resized, re-routed, or closed, and any `window.axe` already on its main frame is restored afterwards. Settle fonts, data, and animations first, and do not audit one page concurrently.
+ * The page is never navigated, resized, re-routed, or closed, and any `window.axe` already on its main frame is restored afterwards; a locked one that cannot be replaced fails with `RenderLintError`. Settle fonts, data, and animations first, and do not audit one page concurrently.
  *
  * With `rootSelector`, only content inside the matching elements is reported; ancestors are still read to resolve text backgrounds. The selector matches light DOM elements only; open shadow roots inside them are audited, closed ones cannot be. An empty, invalid, or unmatched selector fails with `RenderLintError`.
  *

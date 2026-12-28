@@ -9,7 +9,7 @@ import {
   collectRawSvgTexts,
   collectTableCells,
 } from "./dom-collect.ts";
-import type { RotatedLabelBox } from "./dom-collect.ts";
+import type { RotatedLabelBox, SvgPaint } from "./dom-collect.ts";
 import { createAuditScope } from "./dom-scope.ts";
 import { collectFigureCandidates } from "./figure-checks.ts";
 import {
@@ -33,21 +33,16 @@ export interface SvgTextSample {
   readonly textAnchor: string;
 }
 
-const hasVisibleStrokePaint = (
-  stroke: string,
-  strokeWidth: number,
-  strokeOpacity: number
-) => !isTransparentColor(stroke) && strokeWidth > 0 && strokeOpacity > 0;
+const hasVisibleStrokePaint = ({
+  stroke,
+  strokeOpacity,
+  strokeWidth,
+}: SvgPaint) =>
+  !isTransparentColor(stroke) && strokeWidth > 0 && strokeOpacity > 0;
 
-const hasVisibleSvgPaint = (
-  fill: string,
-  fillOpacity: number,
-  stroke: string,
-  strokeWidth: number,
-  strokeOpacity: number
-) =>
-  (!isTransparentColor(fill) && fillOpacity > 0) ||
-  hasVisibleStrokePaint(stroke, strokeWidth, strokeOpacity);
+const hasVisibleSvgPaint = (paint: SvgPaint) =>
+  (!isTransparentColor(paint.fill) && paint.fillOpacity > 0) ||
+  hasVisibleStrokePaint(paint);
 
 /** Extracts rendered layout, SVG typography, table styling, uninspectable figures, and overflow metrics inside the audit roots of a Playwright page (after axe-core injection). */
 export const inspectRenderedDom = async (page: Page, rootSelector?: string) => {
@@ -63,28 +58,12 @@ export const inspectRenderedDom = async (page: Page, rootSelector?: string) => {
     const rawBoxes = await page.evaluate(collectLabelBoxes, scope);
 
     const boxes: RotatedLabelBox[] = rawBoxes.filter(
-      (box) =>
-        box.paint === null ||
-        hasVisibleSvgPaint(
-          box.paint.fill,
-          box.paint.fillOpacity,
-          box.paint.stroke,
-          box.paint.strokeWidth,
-          box.paint.strokeOpacity
-        )
+      (box) => box.paint === null || hasVisibleSvgPaint(box.paint)
     );
 
     const allRawTexts = await page.evaluate(collectRawSvgTexts, scope);
 
-    const rawTexts = allRawTexts.filter((sample) =>
-      hasVisibleSvgPaint(
-        sample.fill,
-        sample.fillOpacity,
-        sample.stroke,
-        sample.strokeWidth,
-        sample.strokeOpacity
-      )
-    );
+    const rawTexts = allRawTexts.filter((sample) => hasVisibleSvgPaint(sample));
 
     const textIndices = rawTexts.map((item) => item.textIndex);
 
@@ -119,11 +98,7 @@ export const inspectRenderedDom = async (page: Page, rootSelector?: string) => {
         fontSizePx: sample.fontSizePx,
         fontWeight: sample.fontWeight,
         foregroundOpacity: sample.foregroundOpacity,
-        hasStroke: hasVisibleStrokePaint(
-          sample.stroke,
-          sample.strokeWidth,
-          sample.strokeOpacity
-        ),
+        hasStroke: hasVisibleStrokePaint(sample),
         id: sample.id,
         maxY: sample.maxY,
         minY: sample.minY,
@@ -140,7 +115,10 @@ export const inspectRenderedDom = async (page: Page, rootSelector?: string) => {
     const labelledSvgKeys = new Set(rawTexts.map((sample) => sample.svgKey));
 
     const uninspectableFigures = candidates.filter(
-      (candidate) => !candidate.svgKeys.some((key) => labelledSvgKeys.has(key))
+      ({ kind, pathPaints, svgKeys }) =>
+        kind !== "outlined-svg" ||
+        (pathPaints.some(hasVisibleSvgPaint) &&
+          !svgKeys.some((key) => labelledSvgKeys.has(key)))
     );
 
     return { boxes, overflow, svgTexts, tableCells, uninspectableFigures };
