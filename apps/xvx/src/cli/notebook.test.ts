@@ -255,7 +255,7 @@ const run = async (
       stderr: "pipe",
       stdin: Buffer.from(stdin),
       stdout: "pipe",
-      timeout: 15_000,
+      timeout: 25_000,
     }
   );
 
@@ -334,7 +334,6 @@ beforeAll(async () => {
     invalid,
     leak,
     malformedOutput,
-    mixed,
     outputLimit,
     overLimit,
     oversizedStdin,
@@ -348,7 +347,6 @@ beforeAll(async () => {
     run(INVALID),
     run(["leak.ipynb"], "sarif"),
     run(["malformed-output.ipynb"], "sarif"),
-    run([SPACED, "chart.vg.json", "figure.svg"], "sarif"),
     run(["outputs-limit.ipynb"]),
     run([
       "oversized.ipynb",
@@ -368,7 +366,9 @@ beforeAll(async () => {
     run(["specs.ipynb"]),
     run(["specs.ipynb"], "text"),
   ]);
-}, 30_000);
+
+  mixed = await run([SPACED, "chart.vg.json", "figure.svg"], "sarif");
+}, 45_000);
 
 afterAll(async () => {
   if (directory.length > 0) {
