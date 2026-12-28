@@ -89,7 +89,8 @@ export const hasGeoAreaEncoding = (
 };
 
 const TWO_PI = 2 * Math.PI;
-const OVERLAP_RATIO = 1e-12;
+const SEAM_TOLERANCE = 1e-10;
+const OVERLAP_FRACTION = 0.1;
 
 type AngleInterval = [number, number];
 
@@ -211,7 +212,10 @@ const panelsOverlap = (a: PanelCoverage, b: PanelCoverage) => {
     }
   }
 
-  return overlap > OVERLAP_RATIO * Math.min(a.sweep, b.sweep);
+  return (
+    overlap >
+    Math.min(SEAM_TOLERANCE, OVERLAP_FRACTION * Math.min(a.sweep, b.sweep))
+  );
 };
 
 const findSplitPanels = (
@@ -267,7 +271,7 @@ export const partitionPiePanels = (scenes: readonly Scene[]) => {
   }
 
   const split =
-    covered.length > 1 && commonHi - commonLo <= OVERLAP_RATIO * TWO_PI
+    covered.length > 1 && commonHi - commonLo <= SEAM_TOLERANCE
       ? findSplitPanels(coverages, covered)
       : new Set<number>();
 

@@ -162,8 +162,11 @@ describe("pie panel angular partitioning and shadowing", () => {
     "detects extreme uneven split pies in both weight orders and 6+2 splits",
     Effect.gen(function* unevenSplits() {
       for (const [splitAt, a, b] of [
+        [4, 5000, 1],
         [4, 1, 10_000_000_000],
         [4, 10_000_000_000, 1],
+        [4, 10_000_000_001, 1],
+        [6, 2000, 1],
         [6, 10_000_000_000, 1],
       ] as const) {
         const results = yield* raw({
