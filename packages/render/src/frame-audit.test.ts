@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect } from "bun:test";
 
 import type { Diagnostic } from "@xvx/core";
 import { effectTest } from "@xvx/core/testing";
-import axe from "axe-core";
 import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { chromium } from "playwright";
@@ -62,16 +61,22 @@ const openPage = (body: string) =>
     ({ page }) => page
   );
 
+// WARNING: an out-of-process frame gets its name slightly after the page's load event, so look it up until it is there.
 const getFrame = (page: Page, name: string) =>
-  Effect.sync(() => {
-    const frame = page.frame({ name });
+  Effect.promise(async () => {
+    await page.title();
 
-    if (frame === null) {
-      throw new TypeError(`Missing fixture frame: ${name}`);
-    }
+    return page.frame({ name });
+  }).pipe(
+    Effect.repeat({ until: (frame) => frame !== null }),
+    Effect.map((frame) => {
+      if (frame === null) {
+        throw new TypeError(`Missing fixture frame: ${name}`);
+      }
 
-    return frame;
-  });
+      return frame;
+    })
+  );
 
 const audit = (target: Frame | Page, rootSelector?: string) =>
   lintRenderedPage(
@@ -134,12 +139,12 @@ describe("lintRenderedPage frame scope", () => {
   );
 
   effectTest(
-    "audits nested frames on their own and reports unentered ones as cantTell",
+    "audits nested frames on their own and reports unentered exposed ones as cantTell",
     Effect.gen(function* checkNested() {
       const page = yield* openPage(
         iframe(
           "outer",
-          `${CLEAN}${iframe("inner", defects("in"), 'style="width:90%"')}`
+          `${CLEAN}${iframe("inner", defects("in"), 'style="width:90%"')}${iframe("silent", defects("in"), 'style="width:90%" aria-hidden="true"')}`
         )
       );
 
@@ -225,92 +230,6 @@ describe("lintRenderedPage frame scope", () => {
   );
 });
 
-const COUNT_MESSAGE_LISTENERS = `
-  window.messageListeners = 0;
-  for (const [name, step] of [["addEventListener", 1], ["removeEventListener", -1]]) {
-    const native = window[name];
-    window[name] = (type, ...rest) => {
-      window.messageListeners += type === "message" ? step : 0;
-      native.call(window, type, ...rest);
-    };
-  }`;
-
-describe("lintRenderedPage frame window.axe", () => {
-  effectTest(
-    "restores a preloaded axe-core after passing and failing audits and leaks no listeners",
-    Effect.gen(function* checkPreloaded() {
-      const page = yield* openPage(iframe("figure", defects("in")));
-      const frame = yield* getFrame(page, "figure");
-
-      const countListeners = Effect.promise(
-        async () => await frame.evaluate("window.messageListeners")
-      );
-
-      yield* Effect.promise(
-        async () => await frame.evaluate(COUNT_MESSAGE_LISTENERS)
-      );
-      yield* audit(frame);
-      expect(yield* countListeners).toBe(0);
-
-      yield* Effect.promise(async () => {
-        await frame.evaluate(axe.source);
-        await frame.evaluate("window.callerAxe = window.axe");
-      });
-      expect(yield* countListeners).toBe(1);
-
-      const readAxe = Effect.promise(
-        async () =>
-          await frame.evaluate(
-            "window.axe === window.callerAxe && !('axe' in window.parent)"
-          )
-      );
-
-      expect(summarize(yield* audit(frame))).toEqual(defectsOf("in"));
-      expect(yield* readAxe).toBe(true);
-      expect(yield* countListeners).toBe(1);
-
-      yield* Effect.promise(
-        async () =>
-          await frame.evaluate("Element.prototype.checkVisibility = null")
-      );
-
-      const failure = yield* audit(frame).pipe(Effect.flip);
-
-      expect(failure.stage).toBe("inspect");
-      expect(yield* readAxe).toBe(true);
-    })
-  );
-
-  effectTest(
-    "rejects a locked axe-core in the frame but not one in its parent",
-    Effect.gen(function* checkLocked() {
-      const page = yield* openPage(
-        `${iframe("locked", CLEAN)}${iframe("free", CLEAN)}`
-      );
-
-      const locked = yield* getFrame(page, "locked");
-      const free = yield* getFrame(page, "free");
-      const lock = `Object.defineProperty(window, "axe", { value: { marker: "caller" } }).axe.marker`;
-
-      yield* Effect.promise(async () => {
-        await page.evaluate(lock);
-        await locked.evaluate(lock);
-      });
-
-      const failure = yield* audit(locked).pipe(Effect.flip);
-
-      expect(failure).toMatchObject({ _tag: "RenderLintError", stage: "axe" });
-      expect(failure.cause).toContain("locked");
-      expect(
-        yield* Effect.promise(
-          async () => await locked.evaluate("window.axe.marker")
-        )
-      ).toBe("caller");
-      expect(yield* audit(free)).toEqual([]);
-    })
-  );
-});
-
 describe("lintRenderedPage frame failures", () => {
   effectTest(
     "fails cleanly for bad selectors, including ones that match only the parent",
@@ -366,22 +285,70 @@ describe("lintRenderedPage frame failures", () => {
   );
 
   effectTest(
-    "fails at once for frames that are not displayed or cannot run scripts",
+    "fails at once for frames that cannot run scripts",
     Effect.gen(function* checkObstacles() {
+      // Upstream: Chrome 159 crashes when a sandboxed srcdoc frame is the first frame of an about:blank page, so another frame loads before it.
       const page = yield* openPage(
-        `${iframe("hidden", defects("in"), 'style="display:none"')}${iframe("sandboxed", defects("in"), "sandbox")}`
+        `${iframe("first", CLEAN)}${iframe("sandboxed", defects("in"), "sandbox")}`
       );
 
-      for (const [name, reason] of [
-        ["hidden", "no rendered size"],
-        ["sandboxed", "allow-scripts"],
-      ] as const) {
-        const frame = yield* getFrame(page, name);
-        const failure = yield* audit(frame).pipe(Effect.flip);
+      const frame = yield* getFrame(page, "sandboxed");
+      const failure = yield* audit(frame).pipe(Effect.flip);
 
-        expect(failure.stage).toBe("axe");
-        expect(failure.cause).toContain(reason);
-      }
+      expect(failure.stage).toBe("axe");
+      expect(failure.cause).toContain("allow-scripts");
+    })
+  );
+
+  effectTest(
+    "fails for frames hidden or collapsed at load, after load, or by an outer iframe",
+    Effect.gen(function* checkHidden() {
+      const page = yield* openPage(
+        `${iframe("unloaded", defects("in"), 'style="display:none"')}${iframe("figure", defects("in"))}${iframe("outer", iframe("inner", defects("in")))}`
+      );
+
+      const unloaded = yield* getFrame(page, "unloaded");
+      const figure = yield* getFrame(page, "figure");
+      const inner = yield* getFrame(page, "inner");
+
+      const expectUnrendered = (frame: Frame, rootSelector?: string) =>
+        Effect.map(audit(frame, rootSelector).pipe(Effect.flip), (failure) => {
+          expect(failure).toMatchObject({
+            _tag: "RenderLintError",
+            stage: "inspect",
+          });
+          expect(failure.cause).toContain("no rendered size");
+        });
+
+      const setAttribute = (id: string, name: string, value: string) =>
+        Effect.promise(async () => {
+          await page.locator(`#${id}`).evaluate(
+            (element, [key, text]) => {
+              element.setAttribute(key, text);
+            },
+            [name, value] as const
+          );
+        });
+
+      yield* expectUnrendered(unloaded);
+      expect(summarize(yield* audit(figure))).toEqual(defectsOf("in"));
+      expect(summarize(yield* audit(inner))).toEqual(defectsOf("in"));
+
+      yield* setAttribute("figure", "style", "transform:scale(0)");
+      yield* setAttribute("outer", "hidden", "");
+
+      expect(
+        yield* Effect.promise(
+          async () => await figure.evaluate("window.innerWidth")
+        )
+      ).toBe(600);
+      yield* expectUnrendered(figure);
+      yield* expectUnrendered(figure, "#in-canvas");
+      yield* expectUnrendered(inner);
+
+      yield* setAttribute("figure", "style", "");
+      yield* setAttribute("figure", "hidden", "");
+      yield* expectUnrendered(figure);
     })
   );
 

@@ -44,7 +44,7 @@ const runAudit = async (
  *
  * Rejects with a `RenderLintError` only when the audit cannot run: an empty, invalid, or unmatched `rootSelector`, a closed page, a frame that is detached, has no rendered size, or cannot run scripts, a locked `window.axe`, or an audit longer than 15 seconds.
  *
- * Pass a `Frame`, not a `FrameLocator`, to audit a figure inside an iframe, including a cross-origin one. Only that frame's document is audited, and selectors are relative to it. Frames nested in it are reported as `cantTell` `a11y/frame-tested` notices; audit each one separately.
+ * Pass a `Frame`, not a `FrameLocator`, to audit a figure inside an iframe, including a cross-origin one. Only that frame's document is audited, and selectors are relative to it. Frames nested in it that are exposed to axe-core are reported as `cantTell` `a11y/frame-tested` notices; audit each one separately. Nested frames with `aria-hidden="true"` are skipped without a notice.
  *
  * The caller owns the browser sandbox, network isolation, navigation, and page lifecycle. Settle fonts, data, and animations first, and do not audit one page or frame concurrently.
  */

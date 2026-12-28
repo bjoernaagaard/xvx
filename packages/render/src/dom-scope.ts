@@ -37,6 +37,7 @@ declare global {
 export const createAuditScope = (roots: readonly Element[]) => {
   const trees: (Document | ShadowRoot)[] = [document];
   const hosts = new Map<Node, Element>();
+  const getSelector = window.axe?.utils?.getSelector;
 
   // Gap: querySelectorAll stops at shadow boundaries and no platform API pierces them, so visit each open shadowRoot; the array grows while it is iterated to reach nested roots.
   for (const tree of trees) {
@@ -84,10 +85,7 @@ export const createAuditScope = (roots: readonly Element[]) => {
     queryAll,
     roots,
     selectorOf: (element) =>
-      [
-        window.axe?.utils?.getSelector?.(element) ??
-          element.tagName.toLowerCase(),
-      ]
+      [getSelector?.(element) ?? element.tagName.toLowerCase()]
         .flat()
         .join(" >>> "),
     svgTexts: queryAll("svg text"),
