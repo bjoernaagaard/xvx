@@ -44,14 +44,17 @@ const hasVisibleSvgPaint = (paint: SvgPaint) =>
   (!isTransparentColor(paint.fill) && paint.fillOpacity > 0) ||
   hasVisibleStrokePaint(paint);
 
-/** Extracts rendered layout, SVG typography, table styling, uninspectable figures, and overflow metrics inside the audit roots of a Playwright frame (after axe-core injection). */
+/** Extracts rendered layout, SVG typography, table styling, uninspectable figures, and overflow metrics inside the audit roots of a Playwright frame (after axe-core injection). Once `signal` aborts, it leaves `window.axe` alone because the caller's may be back. */
 export const inspectRenderedDom = async (
   frame: Frame,
+  signal: AbortSignal,
   rootSelector?: string
 ) => {
   const roots = await resolveAuditRoots(frame, rootSelector);
+  signal.throwIfAborted();
   const scope = await frame.evaluateHandle(createAuditScope, roots);
   await roots.dispose();
+  signal.throwIfAborted();
 
   await frame.evaluate(() => {
     window.axe?.setup?.(document);
@@ -126,9 +129,12 @@ export const inspectRenderedDom = async (
 
     return { boxes, overflow, svgTexts, tableCells, uninspectableFigures };
   } finally {
-    await frame.evaluate(() => {
-      window.axe?.teardown?.();
-    });
+    if (!signal.aborted) {
+      await frame.evaluate(() => {
+        window.axe?.teardown?.();
+      });
+    }
+
     await scope.dispose();
   }
 };
