@@ -1,0 +1,238 @@
+export interface Plant {
+  readonly expected: string;
+  readonly file: string;
+  readonly source: string;
+}
+
+export interface PackagePlant extends Plant {
+  readonly code: string;
+}
+
+const importBan = (message: string) => ({
+  code: "eslint(no-restricted-imports)",
+  expected: message,
+});
+
+const syntaxBan = (message: string) => ({
+  code: "eslint(no-restricted-syntax)",
+  expected: message,
+});
+
+const propertyBan = (property: string) => ({
+  code: "eslint(no-restricted-properties)",
+  expected: `'${property}' is restricted`,
+});
+
+const GRAPH = importBan("The package layer graph does not allow this import.");
+
+const TESTING = importBan(
+  "Only tests and testing folders import test helpers."
+);
+
+const EXTERNAL = importBan(
+  "This package lists its external modules in oxlint.policy.ts."
+);
+
+const COMMAND = importBan(
+  "Spawning subprocesses is restricted in production code."
+);
+
+const IMPORT_TYPE = syntaxBan(
+  "Use import type, so that the lint can check it."
+);
+
+const IMPORT_PATH = syntaxBan(
+  "Give import() a string literal, so that the lint can check it."
+);
+
+const REQUIRE = syntaxBan("Use import, so that the lint can check it.");
+
+const RELATIVE = {
+  code: "import(no-relative-packages)",
+  expected: "Relative import",
+};
+
+const reexport = (name: string) => `export { value } from "${name}";
+`;
+
+const FORBIDDEN = {
+  "apps/xvx": ["cli"],
+  "packages/core": ["cli", "render", "spec"],
+  "packages/render": ["cli", "spec"],
+  "packages/spec": ["cli", "render"],
+};
+
+const graphPlants = Object.entries(FORBIDDEN).flatMap(([folder, targets]) =>
+  targets.map((target) => ({
+    ...GRAPH,
+    file: `${folder}/src/plants/to-${target}.ts`,
+    source: reexport(`@xvx/${target}`),
+  }))
+);
+
+const formPlants: readonly PackagePlant[] = [
+  {
+    ...GRAPH,
+    file: "packages/core/src/plants/static.ts",
+    source: `import { value } from "@xvx/spec";
+
+export const copy = value;
+`,
+  },
+  {
+    ...GRAPH,
+    file: "packages/core/src/plants/type.ts",
+    source: `import type { value } from "@xvx/spec";
+
+export type Value = typeof value;
+`,
+  },
+  {
+    ...GRAPH,
+    file: "packages/core/src/plants/dynamic.ts",
+    source: `export const load = async () => await import("@xvx/spec");
+`,
+  },
+  {
+    ...IMPORT_TYPE,
+    file: "packages/core/src/plants/import-type.ts",
+    source: `export type Spec = typeof import("@xvx/spec");
+`,
+  },
+  {
+    ...IMPORT_PATH,
+    file: "packages/core/src/plants/computed.ts",
+    source: `export const load = async (name: string) => await import(name);
+`,
+  },
+  {
+    ...REQUIRE,
+    file: "packages/core/src/plants/require.ts",
+    source: `export const spec = require("@xvx/spec");
+`,
+  },
+  {
+    ...REQUIRE,
+    file: "packages/spec/src/plants/create-require.ts",
+    source: `import { createRequire } from "node:module";
+
+export const load = createRequire(import.meta.url);
+`,
+  },
+  {
+    ...REQUIRE,
+    file: "packages/core/src/plants/import-equals.ts",
+    source: `import spec = require("@xvx/spec");
+
+export const copy = spec;
+`,
+  },
+];
+
+const exemptPlants: readonly PackagePlant[] = [
+  ["apps/xvx/src/index.ts", "@xvx/cli"],
+  ["packages/core/src/schema/decode.ts", "@xvx/spec"],
+  ["packages/core/src/testing/effect-test.ts", "@xvx/spec"],
+  ["packages/spec/src/plants/upward.test.ts", "@xvx/render"],
+].map(([file = "", name = ""]) => ({
+  ...GRAPH,
+  file,
+  source: reexport(name),
+}));
+
+const relativePlants: readonly PackagePlant[] = [
+  {
+    file: "packages/spec/src/plants/relative.ts",
+    source: reexport("../../../core/src/index.ts"),
+  },
+  {
+    file: "packages/render/src/plants/relative-same-layer.ts",
+    source: reexport("../../../spec/src/index.ts"),
+  },
+  {
+    file: "packages/core/src/plants/relative-upward.ts",
+    source: reexport("../../../spec/src/index.ts"),
+  },
+].map((plant) => ({ ...RELATIVE, ...plant }));
+
+const testingPlants: readonly PackagePlant[] = [
+  ["apps/xvx/src/plants/helper.ts", "@xvx/core/testing"],
+  ["packages/core/src/plants/own-helper.ts", "../testing/effect-test.ts"],
+  ["packages/spec/src/plants/helper.ts", "@xvx/core/testing"],
+  ["packages/spec/src/plants/effect-testing.ts", "effect/testing"],
+].map(([file = "", name = ""]) => ({
+  ...TESTING,
+  file,
+  source: reexport(name),
+}));
+
+const externalPlants: readonly PackagePlant[] = [
+  ["apps/xvx/src/plants/playwright.ts", "playwright"],
+  ["packages/core/src/plants/bun-test.ts", "bun:test"],
+  ["packages/core/src/plants/sqlite.ts", "bun:sqlite"],
+  ["packages/core/src/plants/files.ts", "node:fs"],
+  ["packages/core/src/plants/playwright.ts", "playwright"],
+  ["packages/spec/src/plants/playwright.ts", "playwright"],
+  ["packages/render/src/plants/vega.ts", "vega"],
+].map(([file = "", name = ""]) => ({
+  ...EXTERNAL,
+  file,
+  source: reexport(name),
+}));
+
+const chokepointPlants: readonly PackagePlant[] = [
+  {
+    code: "eslint(no-restricted-globals)",
+    expected: "Network calls are restricted in production code.",
+    file: "packages/core/src/plants/fetch.ts",
+    source: `export const response = await fetch("https://example.com");
+`,
+  },
+  {
+    ...propertyBan("Bun.file"),
+    file: "packages/core/src/plants/bun-file.ts",
+    source: `export const handle = Bun.file("package.json");
+`,
+  },
+  {
+    ...propertyBan("Bun.spawn"),
+    file: "packages/render/src/plants/spawn.ts",
+    source: `export const child = Bun.spawn(["ls"]);
+`,
+  },
+  {
+    ...COMMAND,
+    file: "packages/spec/src/plants/command.ts",
+    source: `import { ChildProcess } from "effect/process";
+
+export const command = ChildProcess.make("git", ["status"]);
+`,
+  },
+];
+
+/** Planted violations covering package-graph, allowlist, and chokepoint rules in oxlint.policy.ts. */
+export const packagePlants: readonly PackagePlant[] = [
+  ...graphPlants,
+  ...formPlants,
+  ...exemptPlants,
+  ...relativePlants,
+  ...testingPlants,
+  ...externalPlants,
+  ...chokepointPlants,
+];
+
+/** Clean imports permitted by the XVX package layer graph. */
+export const cleanPackageSources: readonly Omit<Plant, "expected">[] = [
+  ...["core", "render", "spec"].map((target) => ({
+    file: `apps/xvx/src/clean/to-${target}.ts`,
+    source: reexport(`@xvx/${target}`),
+  })),
+  ...["render", "spec"].map((folder) => ({
+    file: `packages/${folder}/src/clean/to-core.ts`,
+    source: reexport("@xvx/core"),
+  })),
+  {
+    file: "packages/spec/src/clean/helper.test.ts",
+    source: reexport("@xvx/core/testing"),
+  },
+];

@@ -1,0 +1,172 @@
+import { createRulesetFunction } from "@stoplight/spectral-core";
+import type { IFunctionResult } from "@stoplight/spectral-core";
+import { findIndistinguishablePalettePairs } from "@xvx/core";
+
+interface ColorEncodingInput {
+  readonly scale?: {
+    readonly range?: readonly string[];
+  };
+  readonly type?: string;
+}
+
+interface DualYInput {
+  readonly layer?: readonly unknown[];
+  readonly resolve?: {
+    readonly scale?: {
+      readonly y?: string;
+    };
+  };
+}
+
+interface FacetScalesInput {
+  readonly encoding?: {
+    readonly column?: unknown;
+    readonly facet?: unknown;
+    readonly row?: unknown;
+  };
+  readonly facet?: unknown;
+  readonly repeat?: unknown;
+  readonly resolve?: {
+    readonly scale?: {
+      readonly x?: string;
+      readonly y?: string;
+    };
+  };
+}
+
+/** Spectral function checking discrete color or fill ranges for CVD indistinguishability. */
+export const paletteCvdFunction = createRulesetFunction<
+  ColorEncodingInput,
+  null
+>(
+  {
+    input: {
+      properties: {
+        scale: {
+          properties: {
+            range: {
+              items: { type: "string" },
+              minItems: 2,
+              type: "array",
+            },
+          },
+          required: ["range"],
+          type: "object",
+        },
+        type: { type: "string" },
+      },
+      required: ["scale"],
+      type: "object",
+    },
+    options: null,
+  },
+  (targetVal) => {
+    if (
+      targetVal.type === "quantitative" ||
+      targetVal.type === "temporal" ||
+      targetVal.scale?.range === undefined
+    ) {
+      return [];
+    }
+
+    const [first] = findIndistinguishablePalettePairs(targetVal.scale.range);
+
+    if (first === undefined) {
+      return [];
+    }
+
+    return [
+      {
+        message: `Palette colors ${first.colorA} and ${first.colorB} are hard to distinguish under ${first.deficiency} (deltaE2000=${first.deltaE2000.toFixed(1)}).`,
+      },
+    ] satisfies IFunctionResult[];
+  }
+);
+
+/** Spectral function flagging layered specs that resolve independent dual y-axes. */
+export const dualYAxisFunction = createRulesetFunction<DualYInput, null>(
+  {
+    input: {
+      properties: {
+        layer: { minItems: 2, type: "array" },
+        resolve: {
+          properties: {
+            scale: {
+              properties: { y: { const: "independent" } },
+              required: ["y"],
+              type: "object",
+            },
+          },
+          required: ["scale"],
+          type: "object",
+        },
+      },
+      required: ["layer", "resolve"],
+      type: "object",
+    },
+    options: null,
+  },
+  (_targetVal, _opts, context) =>
+    [
+      {
+        message:
+          "Layered chart resolves independent dual y-axes ('resolve.scale.y: independent').",
+        path: [...context.path, "resolve", "scale", "y"],
+      },
+    ] satisfies IFunctionResult[]
+);
+
+/** Spectral function flagging faceted or repeated small multiples with independent scales. */
+export const facetScalesFunction = createRulesetFunction<
+  FacetScalesInput,
+  null
+>(
+  {
+    input: {
+      properties: {
+        resolve: {
+          properties: {
+            scale: { type: "object" },
+          },
+          required: ["scale"],
+          type: "object",
+        },
+      },
+      required: ["resolve"],
+      type: "object",
+    },
+    options: null,
+  },
+  (targetVal, _opts, context) => {
+    const isSmallMultiple =
+      targetVal.facet !== undefined ||
+      targetVal.repeat !== undefined ||
+      targetVal.encoding?.facet !== undefined ||
+      targetVal.encoding?.row !== undefined ||
+      targetVal.encoding?.column !== undefined;
+
+    if (!isSmallMultiple) {
+      return [];
+    }
+
+    const results: IFunctionResult[] = [];
+
+    if (targetVal.resolve?.scale?.x === "independent") {
+      results.push({
+        message:
+          "Faceted or repeated small multiples use independent x-axis scaling.",
+        path: [...context.path, "resolve", "scale", "x"],
+      });
+    }
+
+    if (targetVal.resolve?.scale?.y === "independent") {
+      results.push({
+        message:
+          "Faceted or repeated small multiples use independent y-axis scaling.",
+        path: [...context.path, "resolve", "scale", "y"],
+      });
+    }
+
+    return results;
+  }
+);

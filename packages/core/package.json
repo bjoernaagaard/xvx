@@ -1,0 +1,23 @@
+{
+  "name": "@xvx/core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing/effect-test.ts"
+  },
+  "scripts": {
+    "test": "bun test --parallel=4 --isolate=modules"
+  },
+  "dependencies": {
+    "colorjs.io": "0.7.1",
+    "culori": "4.0.2",
+    "effect": "catalog:",
+    "rbush": "4.0.1"
+  },
+  "devDependencies": {
+    "@types/culori": "4.0.1",
+    "@types/rbush": "4.0.0",
+    "@types/sarif": "2.1.7"
+  }
+}

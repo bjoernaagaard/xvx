@@ -1,0 +1,192 @@
+[
+  {
+    "author": [
+      { "family": "Aigner", "given": "Wolfgang" },
+      { "family": "Miksch", "given": "Silvia" },
+      { "family": "Schumann", "given": "Heidrun" },
+      { "family": "Tominski", "given": "Christian" }
+    ],
+    "edition": "2",
+    "id": "aigner2023",
+    "issued": { "date-parts": [[2023]] },
+    "publisher": "Springer",
+    "title": "Visualization of Time-Oriented Data",
+    "type": "book"
+  },
+  {
+    "author": [{ "family": "Brewer", "given": "Cynthia A." }],
+    "edition": "3",
+    "id": "brewer2024",
+    "issued": { "date-parts": [[2024]] },
+    "publisher": "Esri Press",
+    "title": "Designing Better Maps: A Guide for GIS Users",
+    "type": "book"
+  },
+  {
+    "author": [{ "family": "Butterick", "given": "Matthew" }],
+    "edition": "2",
+    "id": "butterick2018",
+    "issued": { "date-parts": [[2018]] },
+    "title": "Butterick's Practical Typography",
+    "type": "book"
+  },
+  {
+    "author": [{ "family": "Elavsky", "given": "Frank" }],
+    "id": "chartability",
+    "issued": { "date-parts": [[2022]] },
+    "title": "Chartability: A Framework for Auditing Data Visualization Accessibility",
+    "type": "report"
+  },
+  {
+    "author": [{ "family": "Cleveland", "given": "William S." }],
+    "edition": "Revised",
+    "id": "cleveland1994",
+    "issued": { "date-parts": [[1994]] },
+    "publisher": "Hobart Press",
+    "title": "The Elements of Graphing Data",
+    "type": "book"
+  },
+  {
+    "author": [{ "family": "Few", "given": "Stephen" }],
+    "id": "few2006",
+    "issued": { "date-parts": [[2006]] },
+    "publisher": "O'Reilly Media",
+    "title": "Information Dashboard Design: The Effective Visual Communication of Data",
+    "type": "book"
+  },
+  {
+    "author": [{ "family": "Few", "given": "Stephen" }],
+    "edition": "2",
+    "id": "few2012",
+    "issued": { "date-parts": [[2012]] },
+    "publisher": "Analytics Press",
+    "title": "Show Me the Numbers: Designing Tables and Graphs to Enlighten",
+    "type": "book"
+  },
+  {
+    "author": [{ "family": "Jenkinson", "given": "Bruce L." }],
+    "id": "jenkinson1949",
+    "issued": { "date-parts": [[1949]] },
+    "publisher": "U.S. Bureau of the Census",
+    "title": "Bureau of the Census Manual of Tabular Presentation",
+    "type": "book"
+  },
+  {
+    "author": [{ "family": "Knaflic", "given": "Cole Nussbaumer" }],
+    "id": "knaflic2015",
+    "issued": { "date-parts": [[2015]] },
+    "publisher": "Wiley",
+    "title": "Storytelling with Data: A Data Visualization Guide for Business Professionals",
+    "type": "book"
+  },
+  {
+    "author": [{ "family": "Lanum", "given": "Corey" }],
+    "id": "lanum2017",
+    "issued": { "date-parts": [[2017]] },
+    "publisher": "Manning",
+    "title": "Visualizing Graph Data",
+    "type": "book"
+  },
+  {
+    "author": [{ "family": "Miller", "given": "Jane E." }],
+    "edition": "2",
+    "id": "miller2013",
+    "issued": { "date-parts": [[2013]] },
+    "publisher": "University of Chicago Press",
+    "title": "The Chicago Guide to Writing about Multivariate Analysis",
+    "type": "book"
+  },
+  {
+    "author": [{ "family": "Monmonier", "given": "Mark" }],
+    "edition": "3",
+    "id": "monmonier2018",
+    "issued": { "date-parts": [[2018]] },
+    "publisher": "University of Chicago Press",
+    "title": "How to Lie with Maps",
+    "type": "book"
+  },
+  {
+    "author": [{ "family": "Munzner", "given": "Tamara" }],
+    "id": "munzner2014",
+    "issued": { "date-parts": [[2014]] },
+    "publisher": "CRC Press",
+    "title": "Visualization Analysis and Design",
+    "type": "book"
+  },
+  {
+    "author": [
+      { "family": "Slocum", "given": "Terry A." },
+      { "family": "McMaster", "given": "Robert B." },
+      { "family": "Kessler", "given": "Fritz C." },
+      { "family": "Howard", "given": "Hugh H." }
+    ],
+    "edition": "4",
+    "id": "slocum2023",
+    "issued": { "date-parts": [[2023]] },
+    "publisher": "CRC Press",
+    "title": "Thematic Cartography and Geovisualization",
+    "type": "book"
+  },
+  {
+    "author": [{ "family": "Tufte", "given": "Edward R." }],
+    "id": "tufte1990",
+    "issued": { "date-parts": [[1990]] },
+    "publisher": "Graphics Press",
+    "title": "Envisioning Information",
+    "type": "book"
+  },
+  {
+    "author": [{ "family": "Tufte", "given": "Edward R." }],
+    "id": "tufte1997",
+    "issued": { "date-parts": [[1997]] },
+    "publisher": "Graphics Press",
+    "title": "Visual Explanations",
+    "type": "book"
+  },
+  {
+    "author": [{ "family": "Tufte", "given": "Edward R." }],
+    "edition": "2",
+    "id": "tufte2001",
+    "issued": { "date-parts": [[2001]] },
+    "publisher": "Graphics Press",
+    "title": "The Visual Display of Quantitative Information",
+    "type": "book"
+  },
+  {
+    "author": [{ "family": "Ware", "given": "Colin" }],
+    "edition": "4",
+    "id": "ware2021",
+    "issued": { "date-parts": [[2021]] },
+    "publisher": "Morgan Kaufmann",
+    "title": "Information Visualization: Perception for Design",
+    "type": "book"
+  },
+  {
+    "author": [{ "literal": "W3C" }],
+    "id": "wcag22",
+    "issued": { "date-parts": [[2023]] },
+    "publisher": "World Wide Web Consortium",
+    "title": "Web Content Accessibility Guidelines (WCAG) 2.2",
+    "type": "standard"
+  },
+  {
+    "author": [
+      { "family": "Wexler", "given": "Steve" },
+      { "family": "Shaffer", "given": "Jeffrey" },
+      { "family": "Cotgreave", "given": "Andy" }
+    ],
+    "id": "wexler2017",
+    "issued": { "date-parts": [[2017]] },
+    "publisher": "Wiley",
+    "title": "The Big Book of Dashboards",
+    "type": "book"
+  },
+  {
+    "author": [{ "family": "Wilke", "given": "Claus O." }],
+    "id": "wilke2019",
+    "issued": { "date-parts": [[2019]] },
+    "publisher": "O'Reilly Media",
+    "title": "Fundamentals of Data Visualization",
+    "type": "book"
+  }
+]

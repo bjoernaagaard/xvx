@@ -1,0 +1,21 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "."
+  },
+  "include": ["oxlint.config.ts", "oxlint.policy.ts", "oxfmt.config.ts"],
+  "references": [
+    {
+      "path": "packages/core"
+    },
+    {
+      "path": "packages/spec"
+    },
+    {
+      "path": "packages/render"
+    },
+    {
+      "path": "apps/xvx"
+    }
+  ]
+}

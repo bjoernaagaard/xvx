@@ -1,0 +1,116 @@
+import type {
+  Log,
+  PhysicalLocation,
+  PropertyBag,
+  Region,
+  ReportingDescriptor,
+  Result,
+} from "sarif";
+
+import { getRuleMetadata } from "../catalog/rules.ts";
+import type { Diagnostic } from "./diagnostic.ts";
+
+const SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json";
+const SARIF_VERSION = "2.1.0" as const;
+
+const encodeArtifactUri = (uri: string) =>
+  uri.split("/").map(encodeURIComponent).join("/");
+
+const toSarifResult = (item: Diagnostic) => {
+  const physicalLocation: PhysicalLocation = {
+    artifactLocation: { uri: encodeArtifactUri(item.location.uri) },
+  };
+
+  if (item.location.line !== undefined) {
+    const region: Region = {
+      startLine: item.location.line,
+    };
+
+    if (item.location.column !== undefined) {
+      region.startColumn = item.location.column;
+    }
+
+    physicalLocation.region = region;
+  }
+
+  const properties: PropertyBag = {
+    citation: item.citation,
+    fix: item.fix,
+    outcome: item.outcome,
+    why: item.why,
+  };
+
+  if (item.location.path !== undefined) {
+    properties["path"] = item.location.path;
+  }
+
+  if (item.location.selector !== undefined) {
+    properties["selector"] = item.location.selector;
+  }
+
+  const isReview = item.outcome === "cantTell";
+
+  return {
+    kind: isReview ? "review" : "fail",
+    level: isReview ? "none" : item.severity,
+    locations: [{ physicalLocation }],
+    message: {
+      text: `${item.message} Why: ${item.why} Fix: ${item.fix} (${item.citation})`,
+    },
+    properties,
+    ruleId: item.ruleId,
+  } satisfies Result;
+};
+
+const toSarifRule = (id: string) => {
+  const meta = getRuleMetadata(id);
+
+  if (meta === undefined) {
+    return { id } satisfies ReportingDescriptor;
+  }
+
+  return {
+    fullDescription: { text: meta.expectation },
+    help: { text: meta.remediation },
+    id,
+    properties: {
+      domain: meta.domain,
+      layer: meta.layer,
+      profiles: meta.profiles,
+      strength: meta.strength,
+    },
+    shortDescription: { text: meta.summary },
+  } satisfies ReportingDescriptor;
+};
+
+/** Serializes XVX diagnostics to a SARIF 2.1.0 log object. */
+export const toSarifLog = (
+  diagnostics: readonly Diagnostic[],
+  toolVersion: string
+) => {
+  const uniqueRuleIds = [...new Set(diagnostics.map((item) => item.ruleId))];
+
+  const results = diagnostics
+    .values()
+    .filter((item) => item.outcome === "failed" || item.outcome === "cantTell")
+    .map(toSarifResult)
+    .toArray();
+
+  return {
+    $schema: SARIF_SCHEMA,
+    runs: [
+      {
+        results,
+        tool: {
+          driver: {
+            informationUri: "https://github.com/bjoernaagaard/xvx",
+            name: "xvx",
+            rules: uniqueRuleIds.map(toSarifRule),
+            version: toolVersion,
+          },
+        },
+      },
+    ],
+    version: SARIF_VERSION,
+  } satisfies Log;
+};

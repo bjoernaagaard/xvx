@@ -1,0 +1,24 @@
+{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "defaultThreadEnvMode": "worktree",
+  "scripts": [
+    {
+      "name": "Setup",
+      "command": "bun install --frozen-lockfile",
+      "icon": "configure",
+      "runOnWorktreeCreate": true
+    },
+    {
+      "name": "Build",
+      "command": "bun run build",
+      "icon": "build",
+      "runOnWorktreeCreate": false
+    },
+    {
+      "name": "Verify",
+      "command": "bun run verify",
+      "icon": "test",
+      "runOnWorktreeCreate": false
+    }
+  ]
+}

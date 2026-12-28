@@ -1,0 +1,14 @@
+telemetry = false
+
+[install]
+exact = true
+minimumReleaseAge = 259200
+minimumReleaseAgeExcludes = [
+  "@types/bun",
+  "ultracite",
+  "@interfere/landmines",
+  "effect",
+  "@effect/platform-bun",
+  "@effect/platform-node-shared",
+  "@effect/tsgo",
+]

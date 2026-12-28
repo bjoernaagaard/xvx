@@ -1,0 +1,21 @@
+{
+  "name": "@xvx/spec",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "bun test --parallel=4 --isolate=modules"
+  },
+  "dependencies": {
+    "@stoplight/spectral-core": "1.24.1",
+    "@stoplight/spectral-functions": "1.11.1",
+    "@stoplight/spectral-parsers": "1.0.5",
+    "@stoplight/spectral-ref-resolver": "1.0.5",
+    "@xvx/core": "workspace:*",
+    "effect": "catalog:",
+    "vega": "6.4.4",
+    "vega-lite": "6.5.0"
+  }
+}

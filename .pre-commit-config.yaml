@@ -1,0 +1,47 @@
+minimum_pre_commit_version: "4.7.0"
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
+fail_fast: true
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # v6.0.0
+    hooks:
+      - id: check-yaml
+      - id: check-json
+      - id: check-merge-conflict
+      - id: check-added-large-files
+      - id: detect-private-key
+      - id: end-of-file-fixer
+        exclude: ^bun\.lock$
+      - id: trailing-whitespace
+        exclude: ^bun\.lock$
+
+  - repo: local
+    hooks:
+      - id: forbid-copyrighted-sources
+        name: forbid committing local reference sources/
+        entry: Local copyrighted files under sources/ must never be committed.
+        language: fail
+        files: ^sources/
+
+      - id: bun-fmt
+        name: bun fmt --check
+        entry: bun fmt --check
+        language: system
+        pass_filenames: false
+        stages: [pre-commit]
+
+      - id: bun-lint
+        name: bun lint --deny-warnings
+        entry: bun lint --deny-warnings
+        language: system
+        pass_filenames: false
+        stages: [pre-commit]
+
+      - id: bun-verify
+        name: bun run verify
+        entry: bun run verify
+        language: system
+        pass_filenames: false
+        stages: [pre-push]

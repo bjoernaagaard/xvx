@@ -1,0 +1,50 @@
+{
+  "name": "xvx",
+  "private": true,
+  "description": "XVX: Agent-first figure linter built on Bun >= 1.5.0, Effect 4.2.2, Spectral, Vega-Lite, Playwright, and axe-core",
+  "bin": {
+    "xvx": "apps/xvx/dist/index.js"
+  },
+  "workspaces": {
+    "packages": [
+      "packages/*",
+      "apps/*"
+    ],
+    "catalog": {
+      "@effect/platform-bun": "4.2.2",
+      "effect": "4.2.2"
+    }
+  },
+  "type": "module",
+  "scripts": {
+    "build": "bun install --frozen-lockfile && bun run verify:build",
+    "fix": "bun fmt && bun lint --fix",
+    "typecheck": "bun run --parallel verify:check verify:effect-tsgo",
+    "verify": "bun run verify:checks && bun run verify:test",
+    "verify:build": "bun build apps/xvx/src/index.ts --target=bun --minify --define import.meta.env=process.env --external playwright --external @axe-core/playwright --external axe-core --external @stoplight/spectral-core --external @stoplight/spectral-functions --external @stoplight/spectral-parsers --external @stoplight/spectral-ref-resolver --outdir=apps/xvx/dist",
+    "verify:check": "bun check -b",
+    "verify:checks": "bun run --parallel verify:fmt verify:lint verify:check verify:effect-tsgo verify:build",
+    "verify:effect-tsgo": "bunx --bun effect-tsgo tsc -b --force",
+    "verify:fmt": "bun fmt --check",
+    "verify:lint": "bun lint --deny-warnings",
+    "verify:test": "bun test --parallel=8 --isolate=modules"
+  },
+  "devDependencies": {
+    "@effect/platform-bun": "catalog:",
+    "@effect/tsgo": "0.80.0",
+    "@interfere/landmines": "0.5.0",
+    "@types/bun": "1.5.0",
+    "@xvx/cli": "workspace:*",
+    "@xvx/core": "workspace:*",
+    "@xvx/render": "workspace:*",
+    "@xvx/spec": "workspace:*",
+    "effect": "catalog:",
+    "ultracite": "8.4.2"
+  },
+  "peerDependencies": {
+    "typescript": "^7"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
+  }
+}

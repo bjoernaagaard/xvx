@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Build and test output
+dist/
+out/
+coverage/
+*.tsbuildinfo
+.bun-test-timings.json
+
+# Copyrighted local reference corpus (never commit)
+/sources/
+
+# Local runtime state and secrets
+.env
+.env.*
+
+# OS and logs
+.DS_Store
+*.log
