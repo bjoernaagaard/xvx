@@ -19,23 +19,25 @@ import type { EvaluatedVegaSpec } from "./vega-eval.ts";
 
 const MAX_PIE_SLICES = 5;
 
-const OFFLINE_RESOLVER = new Resolver({ resolvers: {} });
+const configureSpectral = (ruleset: RulesetDefinition) => {
+  const spectral = new Spectral({ resolver: new Resolver({ resolvers: {} }) });
+  spectral.setRuleset(ruleset);
 
-const runSpectral = (source: string, uri: string, ruleset: RulesetDefinition) =>
+  return spectral;
+};
+
+const liteChecks = configureSpectral(XVX_SPECTRAL_RULESET);
+const vegaValidation = configureSpectral(VEGA_VALIDATION);
+const vegaChecks = configureSpectral(VEGA_RULESET);
+
+const runSpectral = (source: string, uri: string, spectral: Spectral) =>
   Effect.tryPromise({
     catch: () =>
       new SpecLintError({
         cause: "Unable to inspect specification",
         stage: "spectral",
       }),
-    try: async () => {
-      const spectral = new Spectral({ resolver: OFFLINE_RESOLVER });
-      spectral.setRuleset(ruleset);
-
-      const doc = new Document(source, Json, uri);
-
-      return await spectral.run(doc);
-    },
+    try: async () => await spectral.run(new Document(source, Json, uri)),
   });
 
 const mapSpectralSeverity = (severity: number) => {
@@ -366,7 +368,7 @@ const evaluationNotice = (
 /** Lints a Vega-Lite JSON specification offline using Spectral rules and native Vega evaluation. */
 export const lintVegaLiteSpec = (source: string, uri: string) =>
   Effect.gen(function* lintSpec() {
-    const results = yield* runSpectral(source, uri, XVX_SPECTRAL_RULESET);
+    const results = yield* runSpectral(source, uri, liteChecks);
 
     const diagnostics: Diagnostic[] = results.map((result) =>
       mapSpectralResult(result, uri)
@@ -404,13 +406,9 @@ export const lintVegaLiteSpec = (source: string, uri: string) =>
  */
 export const lintVegaSpec = (source: string, uri: string) =>
   Effect.gen(function* lintRaw() {
-    const { spec, validationSource, legacy } = yield* prepareVegaSource(source);
+    const { spec, legacy } = yield* prepareVegaSource(source);
 
-    const validation = yield* runSpectral(
-      validationSource,
-      uri,
-      VEGA_VALIDATION
-    );
+    const validation = yield* runSpectral(source, uri, vegaValidation);
 
     if (validation.length > 0) {
       if (legacy) {
@@ -423,7 +421,7 @@ export const lintVegaSpec = (source: string, uri: string) =>
       });
     }
 
-    const results = yield* runSpectral(source, uri, VEGA_RULESET);
+    const results = yield* runSpectral(source, uri, vegaChecks);
 
     const diagnostics = results
       .filter(

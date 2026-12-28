@@ -1,8 +1,8 @@
 import { Data, Runtime } from "effect";
 
-/** Failure during declarative figure spec compilation or linting. */
+/** Compilation or lint failure with a redacted cause safe for CLI and SARIF output. */
 export class SpecLintError extends Data.TaggedError("SpecLintError")<{
-  readonly cause: unknown;
+  readonly cause: string;
   readonly stage:
     | "compile"
     | "evaluate"
