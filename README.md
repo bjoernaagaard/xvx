@@ -23,7 +23,7 @@ bun run verify
 3. `bun check -b` (native Bun TypeScript checker across every workspace project)
 4. `bunx --bun effect-tsgo tsc -b --force` (strict Effect 4.2.2 diagnostics)
 5. `bun run verify:build` (bundles `apps/xvx/dist/index.js`)
-6. `bun test --parallel=8 --isolate=modules` (unit, integration, and toolchain regression suites)
+6. `bun test --parallel=8 --isolate=modules --timeout=30000` (unit, integration, and toolchain regression suites)
 
 To format and apply safe lint fixes:
 
@@ -62,3 +62,8 @@ Start with [AGENTS.md](AGENTS.md) and [docs/CODING_RULES.md](docs/CODING_RULES.m
 2. [docs/PACKAGE_LAYERS.md](docs/PACKAGE_LAYERS.md): workspace DAG, entrypoints, type checks, and import bans.
 3. [docs/RULE_DESIGN.md](docs/RULE_DESIGN.md): W3C ACT 1.1 rule structure, synthesized corpus methodology, profiles, and copyright boundaries.
 4. [REVIEW.md](REVIEW.md) and [SECURITY.md](SECURITY.md): code review priorities and security boundaries.
+5. [CHANGELOG.md](CHANGELOG.md): release history.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

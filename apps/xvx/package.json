@@ -2,6 +2,12 @@
   "name": "@xvx/cli",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bjoernaagaard/xvx.git",
+    "directory": "apps/xvx"
+  },
   "bin": {
     "xvx": "dist/index.js"
   },
