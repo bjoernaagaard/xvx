@@ -1,35 +1,59 @@
 {
-  "name": "@xvx/cli",
+  "name": "xvx-lint",
   "version": "0.1.0",
-  "private": true,
+  "description": "Agent-first linter for data figures (Vega-Lite specs, HTML, tables, dashboards, and SVGs)",
+  "keywords": [
+    "accessibility",
+    "axe-core",
+    "charts",
+    "data-visualization",
+    "linter",
+    "playwright",
+    "sarif",
+    "svg",
+    "vega-lite",
+    "wcag"
+  ],
+  "homepage": "https://github.com/bjoernaagaard/xvx#readme",
+  "bugs": {
+    "url": "https://github.com/bjoernaagaard/xvx/issues"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/bjoernaagaard/xvx.git",
+    "url": "git+https://github.com/bjoernaagaard/xvx.git",
     "directory": "apps/xvx"
   },
   "bin": {
-    "xvx": "dist/index.js"
+    "xvx": "dist/index.js",
+    "xvx-lint": "dist/index.js"
   },
+  "files": [
+    "dist/index.js",
+    "README.md",
+    "LICENSE"
+  ],
   "type": "module",
-  "exports": {
-    ".": "./src/index.ts"
-  },
   "scripts": {
     "test": "bun test --parallel=4 --isolate=modules"
   },
   "dependencies": {
     "@axe-core/playwright": "4.14.1",
-    "@effect/platform-bun": "catalog:",
     "@stoplight/spectral-core": "1.24.1",
     "@stoplight/spectral-functions": "1.11.1",
     "@stoplight/spectral-parsers": "1.0.5",
     "@stoplight/spectral-ref-resolver": "1.0.5",
+    "axe-core": "4.14.1",
+    "playwright": "1.66.1"
+  },
+  "devDependencies": {
+    "@effect/platform-bun": "catalog:",
     "@xvx/core": "workspace:*",
     "@xvx/render": "workspace:*",
     "@xvx/spec": "workspace:*",
-    "axe-core": "4.14.1",
-    "effect": "catalog:",
-    "playwright": "1.66.1"
+    "effect": "catalog:"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
   }
 }

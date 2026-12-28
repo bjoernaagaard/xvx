@@ -9,7 +9,7 @@ An arrow means "imports" (value, type, re-export, or dynamic import). Every inte
 ```mermaid
 flowchart TB
     subgraph L2["Layer 2: application composition"]
-        cli["@xvx/cli (apps/xvx)"]
+        cli["xvx-lint (apps/xvx)"]
     end
     subgraph L1["Layer 1: independent analysis engines"]
         spec["@xvx/spec"]
@@ -30,7 +30,7 @@ flowchart TB
 | 0 | `@xvx/core` | Rule catalog (`rules.json`), CSL-JSON bibliography, profile filtering, diagnostic schemas, SARIF 2.1.0 serialization, WCAG/APCA/CVD color checks (`colorjs.io`, `culori`), R-tree overlap detection (`rbush`), Schema decoder chokepoint, and `effectTest` helper. No filesystem, browser, DOM globals, network, or subprocesses. | None |
 | 1 | `@xvx/spec` | Declarative Vega-Lite linting via Spectral (`ruleset.ts`, `createRulesetFunction`) and realized mark/scale evaluation via native `vega-lite` + `vega`. No DOM globals or Playwright. | `@xvx/core` |
 | 1 | `@xvx/render` | Scoped headless Chrome service (`channel: "chrome"`, offline + route-aborted) via Playwright, `@axe-core/playwright`, and rendered SVG/table/overflow checks. Only package with `"DOM"` in `tsconfig.json` `lib`. | `@xvx/core` |
-| 2 | `@xvx/cli` (`apps/xvx`) | `xvx` CLI (`check`, `rules`), lazy-loaded engine dispatch, output formatting (`text`, `json`, `sarif`), exit codes, single `runMain`, and repository toolchain regression suite. | `@xvx/core`, `@xvx/spec`, `@xvx/render` |
+| 2 | `xvx-lint` (`apps/xvx`) | Published CLI package (`xvx`, `xvx-lint`), lazy-loaded engine dispatch, output formatting (`text`, `json`, `sarif`), exit codes, single `runMain`, and repository toolchain regression suite. | `@xvx/core`, `@xvx/spec`, `@xvx/render` |
 
 ## Folders and entrypoints
 
@@ -39,7 +39,7 @@ flowchart TB
 | `@xvx/core` | `catalog`, `domain`, `schema`, `testing` | `.` (`src/index.ts`), `./testing` (`src/testing/effect-test.ts`) |
 | `@xvx/spec` | `compiled-marks.ts`, `dataset-lineage.ts`, `lint-spec.ts`, `ruleset.ts`, `spectral-functions.ts`, `vega-eval.ts`, `spec-error.ts` | `.` (`src/index.ts`) |
 | `@xvx/render` | `browser.ts`, `inspect-dom.ts`, `lint-rendered.ts`, `render-checks.ts`, `render-error.ts`, `svg-underlay.ts` | `.` (`src/index.ts`) |
-| `@xvx/cli` | `cli`, `testing`, `index.ts` | `.` (`src/index.ts`) |
+| `xvx-lint` | `cli`, `testing`, `index.ts` | `bin: xvx, xvx-lint` (`dist/index.js`) |
 
 ## Type checks and import bans
 

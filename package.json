@@ -10,7 +10,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/bjoernaagaard/xvx.git"
+    "url": "git+https://github.com/bjoernaagaard/xvx.git"
   },
   "bin": {
     "xvx": "apps/xvx/dist/index.js"
@@ -44,12 +44,12 @@
     "@effect/tsgo": "0.80.0",
     "@interfere/landmines": "0.5.0",
     "@types/bun": "1.5.0",
-    "@xvx/cli": "workspace:*",
     "@xvx/core": "workspace:*",
     "@xvx/render": "workspace:*",
     "@xvx/spec": "workspace:*",
     "effect": "catalog:",
-    "ultracite": "8.4.2"
+    "ultracite": "8.4.2",
+    "xvx-lint": "workspace:*"
   },
   "peerDependencies": {
     "typescript": "^7"

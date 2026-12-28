@@ -39,8 +39,14 @@ bun run build
 
 ## CLI usage
 
+Install from npm (once published) or run directly from a clone:
+
 ```bash
-# Lint a Vega-Lite JSON specification (text, json, or sarif)
+# Run via bunx or global install
+bunx xvx-lint check chart.vl.json
+bun add -g xvx-lint && xvx check chart.vl.json --profile strict --format sarif
+
+# Or run the local bundle from this repository
 bun apps/xvx/dist/index.js check chart.vl.json
 bun apps/xvx/dist/index.js check chart.vl.json --profile strict --format sarif
 

@@ -14,10 +14,11 @@ concurrency:
 
 jobs:
   release:
-    name: Verify and publish GitHub Release
+    name: Verify, publish npm (OIDC), and publish GitHub Release
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,6 +41,12 @@ jobs:
         with:
           bun-version: "1.5.0"
 
+      - name: Setup Node.js 24 (npm OIDC Trusted Publishing)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
@@ -50,6 +57,22 @@ jobs:
 
       - name: Run full verification gate
         run: bun run verify
+
+      - name: Pack xvx-lint tarball
+        run: |
+          mkdir -p out/release
+          bun pm pack --cwd apps/xvx --filename ../../out/release/xvx-lint.tgz
+
+      - name: Publish xvx-lint to npm via OIDC Trusted Publishing
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          tag_version="${TAG#v}"
+          if npm view "xvx-lint@${tag_version}" version >/dev/null 2>&1; then
+            echo "xvx-lint@${tag_version} is already published on npm; skipping publish."
+          else
+            npm publish out/release/xvx-lint.tgz --provenance --access public
+          fi
 
       - name: Create GitHub Release if missing
         env:

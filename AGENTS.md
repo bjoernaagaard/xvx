@@ -44,6 +44,6 @@ Do not add disable comments, weaken config, or add files to exemption overrides:
 
 ## Packages and copyright boundary
 
-- Layer order ([docs/PACKAGE_LAYERS.md](docs/PACKAGE_LAYERS.md)): `0 @xvx/core` <- `1 @xvx/spec, @xvx/render` <- `2 @xvx/cli` (`apps/xvx`).
+- Layer order ([docs/PACKAGE_LAYERS.md](docs/PACKAGE_LAYERS.md)): `0 @xvx/core` <- `1 @xvx/spec, @xvx/render` <- `2 xvx-lint` (`apps/xvx`).
 - Package guides: [core](packages/core/AGENTS.md), [spec](packages/spec/AGENTS.md), [render](packages/render/AGENTS.md), [cli](apps/xvx/AGENTS.md).
 - `/sources/` holds local copyrighted reference texts and is excluded by `.gitignore`, `.ignore`, and the `forbid-copyrighted-sources` pre-commit hook. Never copy book text or long quotes into the repository; publish only synthesized original rules and bibliographic citations.

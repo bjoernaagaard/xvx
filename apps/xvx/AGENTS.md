@@ -1,6 +1,6 @@
-# `@xvx/cli` agent guide
+# `xvx-lint` (`apps/xvx`) agent guide
 
-Layer 2 application composition at `apps/xvx`. May import `@xvx/core`, `@xvx/spec`, and `@xvx/render`.
+Layer 2 CLI package (`xvx-lint`, exposing `xvx` and `xvx-lint` binaries) at `apps/xvx`. May import `@xvx/core`, `@xvx/spec`, and `@xvx/render`.
 
 ## Ownership
 
