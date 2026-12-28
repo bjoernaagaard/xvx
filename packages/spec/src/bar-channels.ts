@@ -107,8 +107,7 @@ interface VisitableExpression {
   ) => number | undefined;
 }
 
-// Gap: Vega AST nodes implement visit in addition to the declared ESTree fields.
-// Upstream: https://github.com/vega/vega/blob/main/packages/vega-expression/index.d.ts
+// Gap: Vega AST nodes implement visit in addition to the declared ESTree fields (https://github.com/vega/vega/blob/main/packages/vega-expression/index.d.ts).
 const isVisitable = (ast: unknown): ast is VisitableExpression =>
   Predicate.isObject(ast) &&
   "visit" in ast &&

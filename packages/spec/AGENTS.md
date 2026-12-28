@@ -1,6 +1,6 @@
 # `@xvx/spec` agent guide
 
-Layer 1 declarative figure specification linter for Vega-Lite and raw Vega v5/v6. May import `@xvx/core` only (never `@xvx/render` or `@xvx/cli`).
+Layer 1 declarative figure specification linter for Vega-Lite and raw Vega v5/v6. May import `@xvx/core` only (never `@xvx/render` or `xvx-lint`).
 
 ## Ownership
 
