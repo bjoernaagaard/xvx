@@ -166,6 +166,13 @@ const checkCommand = Command.make(
             return [reportRasterFigure(uri)];
           }
 
+          if (figure.format === "malformed") {
+            return yield* new InputError({
+              message:
+                "Malformed notebook output. Expected a known output type and a MIME bundle.",
+            });
+          }
+
           const payload = yield* readFigurePayload(figure);
 
           const content =

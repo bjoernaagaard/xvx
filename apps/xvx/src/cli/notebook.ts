@@ -1,6 +1,11 @@
-import { decodeLenient, formatRuleCitations, getRuleMetadata } from "@xvx/core";
+import {
+  decodeLenient,
+  decodeLenientResult,
+  formatRuleCitations,
+  getRuleMetadata,
+} from "@xvx/core";
 import type { Diagnostic } from "@xvx/core";
-import { Effect, Predicate, Schema, Struct } from "effect";
+import { Effect, Predicate, Result, Schema, Struct } from "effect";
 
 import { InputError } from "./input.ts";
 
@@ -20,7 +25,13 @@ const HTML_MIME = "text/html";
 /** One saved output, located by 0-based indices into `cells` and `cell.outputs`. */
 export interface NotebookFigure {
   readonly cell: number;
-  readonly format: "html" | "raster" | "svg" | "vg.json" | "vl.json";
+  readonly format:
+    | "html"
+    | "malformed"
+    | "raster"
+    | "svg"
+    | "vg.json"
+    | "vl.json";
   readonly output: number;
   readonly value: unknown;
 }
@@ -42,15 +53,16 @@ const outputSchema = Schema.Union([
   Schema.Struct({ output_type: Schema.Literals(["error", "stream"]) }),
 ]);
 
-const cellsSchema = Schema.Array(
-  Schema.Union([
-    Schema.Struct({
-      cell_type: Schema.Literal("code"),
-      outputs: Schema.Array(outputSchema),
-    }),
-    Schema.Struct({ cell_type: Schema.Literals(["markdown", "raw"]) }),
-  ])
-);
+const cellSchema = Schema.Union([
+  Schema.Struct({
+    cell_type: Schema.Literal("code"),
+    outputs: Schema.Array(Schema.Unknown),
+  }),
+  Schema.Struct({ cell_type: Schema.Literals(["markdown", "raw"]) }),
+]);
+
+const decodeCell = decodeLenientResult("notebook.cell", cellSchema);
+const decodeOutput = decodeLenientResult("notebook.output", outputSchema);
 
 const invalidNotebook = (cause: unknown) =>
   new InputError({ cause, message: "Invalid Jupyter notebook." });
@@ -98,7 +110,15 @@ const selectFigure = (data: typeof mimeBundleSchema.Type) => {
     : null;
 };
 
-/** Selects one figure per saved output of an `nbformat` 4 notebook without executing any cell. */
+const readOutput = (output: ReturnType<typeof decodeOutput>) => {
+  if (Result.isFailure(output)) {
+    return { format: "malformed" as const, value: null };
+  }
+
+  return "data" in output.success ? selectFigure(output.success.data) : null;
+};
+
+/** Selects one figure per saved output of an `nbformat` 4 notebook without executing any cell. A malformed output is kept as its own entry, so its neighbors can still be checked. */
 export const readNotebookFigures = (content: string) =>
   Effect.gen(function* readFigures() {
     const { cells: rawCells, nbformat } = yield* decodeLenient(
@@ -112,35 +132,48 @@ export const readNotebookFigures = (content: string) =>
       });
     }
 
-    if (rawCells !== undefined && rawCells.length > MAX_CELLS) {
+    if (rawCells === undefined) {
+      return yield* new InputError({
+        message: "Invalid Jupyter notebook. Expected a cells array.",
+      });
+    }
+
+    if (rawCells.length > MAX_CELLS) {
       return yield* new InputError({
         message: `Jupyter notebook exceeds the ${MAX_CELLS} cell limit.`,
       });
     }
 
-    const cells = yield* decodeLenient(
-      "notebook.cells",
-      cellsSchema
-    )(rawCells).pipe(Effect.mapError(invalidNotebook));
-
     const figures: NotebookFigure[] = [];
 
-    for (const [cellIndex, cell] of cells.entries()) {
+    for (const [cellIndex, rawCell] of rawCells.entries()) {
+      const cell = yield* Effect.fromResult(decodeCell(rawCell)).pipe(
+        Effect.mapError(
+          (cause) =>
+            new InputError({
+              cause,
+              message: `Invalid Jupyter notebook cell ${cellIndex}.`,
+            })
+        )
+      );
+
       const outputs = cell.cell_type === "code" ? cell.outputs : [];
 
       for (const [outputIndex, output] of outputs.entries()) {
-        const figure = "data" in output ? selectFigure(output.data) : null;
+        const figure = readOutput(decodeOutput(output));
 
-        if (figure !== null) {
-          figures.push({ ...figure, cell: cellIndex, output: outputIndex });
+        if (figure === null) {
+          continue;
         }
-      }
-    }
 
-    if (figures.length > MAX_FIGURE_OUTPUTS) {
-      return yield* new InputError({
-        message: `Jupyter notebook exceeds the ${MAX_FIGURE_OUTPUTS} figure output limit.`,
-      });
+        if (figures.length === MAX_FIGURE_OUTPUTS) {
+          return yield* new InputError({
+            message: `Jupyter notebook exceeds the ${MAX_FIGURE_OUTPUTS} figure output limit.`,
+          });
+        }
+
+        figures.push({ ...figure, cell: cellIndex, output: outputIndex });
+      }
     }
 
     return figures;
