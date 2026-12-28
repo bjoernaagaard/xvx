@@ -15,14 +15,18 @@ export const usageToStderr = CliOutput.layerPresenter({
       : CliOutput.defaultPresenter.present(event),
 });
 
-const formatDiagnosticText = (item: Diagnostic) => {
-  const place =
-    item.location.line === undefined
-      ? (item.location.selector ?? item.location.path ?? item.location.uri)
-      : `${item.location.uri}:${item.location.line}`;
+const formatDiagnosticText = (item: Diagnostic, batch: boolean) => {
+  const { line, path, selector, uri } = item.location;
+  const detail = selector ?? path;
+
+  const place = batch
+    ? [uri, detail].filter(Boolean).join(" ")
+    : (detail ?? uri);
+
+  const location = line === undefined ? place : `${uri}:${line}`;
 
   return [
-    `[${item.severity.toUpperCase()}/${item.outcome}] ${item.ruleId} (${place})`,
+    `[${item.severity.toUpperCase()}/${item.outcome}] ${item.ruleId} (${location})`,
     `  ${item.message}`,
     `  Why: ${item.why}`,
     `  Fix: ${item.fix}`,
@@ -34,7 +38,8 @@ const formatDiagnosticText = (item: Diagnostic) => {
 export const printDiagnostics = (
   diagnostics: readonly Diagnostic[],
   format: "json" | "sarif" | "text",
-  toolVersion: string
+  toolVersion: string,
+  batch: boolean
 ) => {
   if (format === "sarif") {
     return Console.log(JSON.stringify(toSarifLog(diagnostics, toolVersion)));
@@ -48,7 +53,9 @@ export const printDiagnostics = (
     return Console.log("No figure lint issues found.");
   }
 
-  return Console.log(diagnostics.map(formatDiagnosticText).join("\n\n"));
+  return Console.log(
+    diagnostics.map((item) => formatDiagnosticText(item, batch)).join("\n\n")
+  );
 };
 
 /** Writes built-in rule metadata to stdout in text or JSON format. */
