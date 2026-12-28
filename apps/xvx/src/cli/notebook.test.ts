@@ -231,7 +231,7 @@ const run = async (
     child.exited,
   ]);
 
-  return { exitCode, stderr, stdout };
+  return { exitCode, stderr: Bun.stripANSI(stderr), stdout };
 };
 
 type CliRun = Awaited<ReturnType<typeof run>>;
