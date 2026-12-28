@@ -155,6 +155,69 @@ describe("checkFigure", () => {
   });
 });
 
+const openFrame = async (attributes: string) => {
+  const page = await openPage(
+    `<!doctype html><html lang="en"><head><title>Host</title></head><body><img id="host-img" src="data:image/png;base64,AA==" /><iframe name="figure" title="Figure" width="800" height="600" ${attributes}></iframe></body></html>`
+  );
+
+  const frame = page.frame({ name: "figure" });
+
+  if (frame === null) {
+    throw new TypeError("Missing fixture frame");
+  }
+
+  return { frame, page };
+};
+
+describe("Playwright frames", () => {
+  test("audits only the frame document through checkPage and checkFigure", async () => {
+    const { frame } = await openFrame(`srcdoc="${Bun.escapeHTML(PAGE)}"`);
+
+    expect(summarize(await checkPage(frame))).toEqual(BAD_FIGURE);
+    expect(await checkPage(frame, { rootSelector: "#clean" })).toEqual([]);
+    expect(await checkFigure(frame, "#clean")).toEqual([]);
+    expect(summarize(await checkFigure(frame, "#bad"))).toEqual(BAD_FIGURE);
+    expect(
+      ruleIds(await checkFigure(frame, "#bad", { profile: "analytical" }))
+    ).toEqual([CONTRAST, UNINSPECTABLE]);
+  });
+
+  test("reports frame.url() by default, about:blank without one, and an explicit uri when given", async () => {
+    const { frame, page } = await openFrame("");
+
+    await frame.setContent(PAGE);
+    expect(readUris(await checkPage(frame))).toEqual(["about:blank"]);
+
+    await page.context().setOffline(false);
+    await page.route("**/*", async (route) => {
+      await route.fulfill({ body: PAGE, contentType: "text/html" });
+    });
+    await frame.goto(FIXTURE_URL);
+
+    expect(page.url()).toBe("about:blank");
+    expect(readUris(await checkPage(frame))).toEqual([FIXTURE_URL]);
+    expect(readUris(await checkFigure(frame, "#bad"))).toEqual([FIXTURE_URL]);
+    expect(
+      readUris(await checkFigure(frame, "#bad", { uri: "figure.html" }))
+    ).toEqual(["figure.html"]);
+  });
+
+  test("rejects with RenderLintError for host-only selectors and detached frames", async () => {
+    const { frame, page } = await openFrame(`srcdoc="${Bun.escapeHTML(PAGE)}"`);
+    const failure = { _tag: "RenderLintError", stage: "inspect" };
+
+    await expect(checkFigure(frame, "#host-img")).rejects.toMatchObject({
+      ...failure,
+      cause: "rootSelector matched no elements: #host-img",
+    });
+
+    await page.setContent(PAGE);
+    expect(frame.isDetached()).toBe(true);
+    await expect(checkPage(frame)).rejects.toMatchObject(failure);
+    await expect(checkFigure(frame, "#bad")).rejects.toMatchObject(failure);
+  });
+});
+
 describe("operational failures", () => {
   test.each([
     ["", "rootSelector must not be empty"],
