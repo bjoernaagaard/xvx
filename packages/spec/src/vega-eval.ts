@@ -251,6 +251,7 @@ export const runVega = (compiled: Spec, raw: boolean) =>
           raw,
           lineage: rootLineage,
           scenes: [sceneRoot(view)],
+          blockedGroup: false,
           localScales: new Set(),
           defaultProjection,
           projections: rootProjections,

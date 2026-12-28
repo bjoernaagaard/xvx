@@ -9,8 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - **Raw Vega schema correctness & faceted pie counting (`@xvx/spec`):**
-  - Removed the `normalizeNamedSchemes` mutator so invalid raw Vega `{ range: { scheme: { name } } }` objects are rejected by `vega/vega-schema.json` instead of rewritten into a false pass.
-  - Switched realized pie/donut slice counting to `view.scenegraph()` and `vega.sceneVisit`, counting realized `arc` items per panel for nested and faceted pies instead of abstaining with `cantTell`.
+  - Removed the `normalizeNamedSchemes` mutator so invalid raw Vega `{ range: { scheme: { name } } }` objects are rejected by `vega/vega-schema.json` (for scales) and a `vega-config-scheme` Spectral rule (for `config.range`) instead of rewritten into a false pass.
+  - Switched realized pie/donut slice counting to `view.scenegraph()` and `vega.sceneVisit`, counting realized `arc` items per panel (aggregated once per arc mark, handling sparse 2D facets, blocked parent groups, and shadowed local dataset lineage cleanly) instead of abstaining with `cantTell`.
 - **Import policy escaping (`oxlint.policy.ts`):**
   - Escaped package names with `RegExp.escape()` when building external allowlist patterns so lookalike packages (such as `colorjsXio` for `colorjs.io`) are rejected mechanically, and replaced stale `@xvx/cli` references with `xvx-lint`.
 
@@ -18,7 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - **Adopt-native Tier 1 cleanup (`@xvx/spec`, `@xvx/render`, `xvx-lint`):**
   - Replaced manual chunked UTF-8 byte limiting in `apps/xvx/src/cli/input.ts` with Effect 4.2.2 `Stream.limitBytes` and `Channel.decodeText("utf-8", { fatal: true })`.
-  - Replaced `defineSpectralRule` (`Map` + `Object.fromEntries`) with `Record.singleton("then", assertion)` and cached configured `Spectral` instances at module load.
+  - Replaced `defineSpectralRule` (`Map` + `Object.fromEntries`) with `Record.singleton("then", assertion)` and cached compiled Spectral `Ruleset` instances at module load with a fresh offline `Resolver` per document.
   - Adopted native `vega.logger(VegaError, "error", handler)`, `vega.array()`, `vega.extent()`, and `DOMPoint.matrixTransform(ctm)`.
   - Single-sourced spec compiler error redaction in `@xvx/spec` (`SpecLintError`) and removed the duplicate CLI allowlist in `apps/xvx/src/cli/output.ts`.
 - **Mechanical anti-bespoke gates (`.pre-commit-config.yaml`, `oxlint.config.ts`, `REVIEW.md`, `docs/CODING_RULES.md`):**
