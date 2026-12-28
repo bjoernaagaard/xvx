@@ -10,6 +10,8 @@ const scaleDomainSchema = Schema.Struct({
 });
 
 export const scaleTypeSchema = Schema.Struct({
+  range: Schema.optional(Schema.Unknown),
+  reverse: Schema.optional(Schema.Unknown),
   domain: Schema.optional(Schema.Union([scaleDomainSchema, Schema.Unknown])),
   name: Schema.String,
   type: Schema.optional(Schema.String),
@@ -20,7 +22,7 @@ const dataTransformSchema = Schema.Struct({
     Schema.Union([Schema.String, Schema.Array(Schema.NullOr(Schema.String))])
   ),
   from: Schema.optional(Schema.String),
-  offset: Schema.optional(Schema.String),
+  offset: Schema.optional(Schema.Unknown),
   type: Schema.optional(Schema.String),
 });
 
@@ -40,6 +42,8 @@ type DataTransform = typeof dataTransformSchema.Type;
 export interface DatasetLineage {
   readonly binFields: ReadonlyMap<string, ReadonlySet<string>>;
   readonly blockedDatasets: ReadonlySet<string>;
+  readonly hierarchies: ReadonlySet<string>;
+  readonly dynamicStacks: ReadonlySet<string>;
   readonly pieDatasets: ReadonlySet<string>;
   readonly stackFields: ReadonlyMap<string, ReadonlySet<string>>;
 }
@@ -81,13 +85,21 @@ const applyTransformStep = (
   }
 };
 
+const HIERARCHY = new Set(["partition", "treemap", "pack"]);
+
 const applyDatasetEntry = (
   dataset: DataSet,
   binFields: Map<string, Set<string>>,
   stackFields: Map<string, Set<string>>,
-  blockedDatasets: Set<string>,
-  pieDatasets: Set<string>
+  flags: {
+    blockedDatasets: Set<string>;
+    pieDatasets: Set<string>;
+    hierarchies: Set<string>;
+    dynamicStacks: Set<string>;
+  }
 ) => {
+  const { blockedDatasets, pieDatasets, hierarchies, dynamicStacks } = flags;
+
   const sources = Predicate.isString(dataset.source)
     ? [dataset.source]
     : (dataset.source ?? []);
@@ -114,7 +126,23 @@ const applyDatasetEntry = (
     pieDatasets.add(dataset.name);
   }
 
+  if (sources.some((name) => hierarchies.has(name))) {
+    hierarchies.add(dataset.name);
+  }
+
+  if (sources.some((name) => dynamicStacks.has(name))) {
+    dynamicStacks.add(dataset.name);
+  }
+
   for (const step of dataset.transform ?? []) {
+    if (HIERARCHY.has(step.type ?? "")) {
+      hierarchies.add(dataset.name);
+    }
+
+    if (step.type === "stack" && Predicate.isObject(step.offset)) {
+      dynamicStacks.add(dataset.name);
+    }
+
     applyTransformStep(step, bins, stacks);
 
     if (
@@ -139,6 +167,8 @@ export const extendDatasetLineage = (
   const stackFields = new Map<string, Set<string>>();
   const blockedDatasets = new Set<string>(parent?.blockedDatasets);
   const pieDatasets = new Set<string>(parent?.pieDatasets);
+  const hierarchies = new Set(parent?.hierarchies);
+  const dynamicStacks = new Set(parent?.dynamicStacks);
 
   for (const [name, fields] of parent?.binFields ?? []) {
     binFields.set(name, new Set(fields));
@@ -149,13 +179,12 @@ export const extendDatasetLineage = (
   }
 
   for (const dataset of datasets ?? []) {
-    applyDatasetEntry(
-      dataset,
-      binFields,
-      stackFields,
+    applyDatasetEntry(dataset, binFields, stackFields, {
       blockedDatasets,
-      pieDatasets
-    );
+      pieDatasets,
+      hierarchies,
+      dynamicStacks,
+    });
   }
 
   return {
@@ -163,6 +192,8 @@ export const extendDatasetLineage = (
     blockedDatasets,
     stackFields,
     pieDatasets,
+    hierarchies,
+    dynamicStacks,
   } satisfies DatasetLineage;
 };
 

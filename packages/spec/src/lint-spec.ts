@@ -229,6 +229,22 @@ const checkCompiledMaps = (evaluated: EvaluatedVegaSpec, uri: string) => {
     });
   }
 
+  if (evaluated.hasUnresolvedProjection) {
+    const ruleId = "map/no-mercator-choropleth";
+    const meta = getRuleMetadata(ruleId);
+    diagnostics.push({
+      ruleId,
+      severity: "note",
+      outcome: "cantTell",
+      location: { uri, path: "projections" },
+      citation: formatRuleCitations(ruleId),
+      message:
+        "The choropleth projection is signal-driven and cannot be verified statically.",
+      fix: meta?.remediation ?? "Check the projection manually.",
+      why: meta?.expectation ?? "Projection affects area comparisons.",
+    });
+  }
+
   if (evaluated.hasQuantitativeChoropleth) {
     const ruleId = "map/choropleth-normalized";
     const meta = getRuleMetadata(ruleId);
@@ -321,30 +337,64 @@ const LIMIT_MESSAGE =
 const LEGACY_MESSAGE =
   "The bundled Vega 6 schema or runtime could not verify this Vega 5 specification.";
 
+const evaluationNotice = (
+  error: SpecLintError,
+  uri: string,
+  legacy: boolean
+) => {
+  if (error.stage === "limits") {
+    return incomplete(uri, LIMIT_MESSAGE);
+  }
+
+  if (error.stage === "canvas") {
+    return incomplete(
+      uri,
+      "This transform requires a canvas unavailable during offline evaluation."
+    );
+  }
+
+  if (error.stage === "scheme") {
+    return incomplete(
+      uri,
+      "The named color scheme is unavailable in the bundled Vega runtime."
+    );
+  }
+
+  return legacy ? incomplete(uri, LEGACY_MESSAGE) : null;
+};
+
 /** Lints a Vega-Lite JSON specification offline using Spectral rules and native Vega evaluation. */
 export const lintVegaLiteSpec = (source: string, uri: string) =>
   Effect.gen(function* lintSpec() {
+    const results = yield* runSpectral(source, uri, XVX_SPECTRAL_RULESET);
+
+    const diagnostics: Diagnostic[] = results.map((result) =>
+      mapSpectralResult(result, uri)
+    );
+
     const evaluated = yield* Effect.result(evaluateVegaSpec(source));
 
     if (Result.isFailure(evaluated)) {
-      if (
-        evaluated.failure instanceof SpecLintError &&
-        evaluated.failure.stage === "limits"
-      ) {
-        return [incomplete(uri, LIMIT_MESSAGE)];
+      const error = evaluated.failure;
+
+      const notice =
+        error instanceof SpecLintError
+          ? evaluationNotice(error, uri, false)
+          : null;
+
+      if (notice) {
+        return [...diagnostics, notice];
       }
 
-      return yield* evaluated.failure;
+      return yield* error;
     }
 
-    const results = yield* runSpectral(source, uri, XVX_SPECTRAL_RULESET);
-
-    const diagnostics: readonly Diagnostic[] = [
-      ...results.map((result) => mapSpectralResult(result, uri)),
+    const all: readonly Diagnostic[] = [
+      ...diagnostics,
       ...findings(evaluated.success, uri, false),
     ];
 
-    return diagnostics;
+    return all;
   });
 
 /** Validates raw Vega 5/6 JSON against the bundled Vega 6 schema, then evaluates offline.
@@ -379,27 +429,25 @@ export const lintVegaSpec = (source: string, uri: string) =>
       .filter(
         (result) =>
           result.code !== "color/no-rainbow-palette" ||
-          isGroupPath(result.path.slice(0, result.path.lastIndexOf("scales")))
+          isGroupPath(
+            result.path.slice(
+              0,
+              Math.max(
+                result.path.lastIndexOf("scales"),
+                result.path.lastIndexOf("config")
+              )
+            )
+          )
       )
       .map((result) => mapSpectralResult(result, uri));
 
     const evaluated = yield* Effect.result(runVega(spec, true));
 
     if (Result.isFailure(evaluated)) {
-      if (evaluated.failure.stage === "limits") {
-        return [...diagnostics, incomplete(uri, LIMIT_MESSAGE)];
-      }
+      const notice = evaluationNotice(evaluated.failure, uri, legacy);
 
-      if (legacy || evaluated.failure.stage === "scheme") {
-        return [
-          ...diagnostics,
-          incomplete(
-            uri,
-            legacy
-              ? LEGACY_MESSAGE
-              : "The named color scheme is unavailable in the bundled Vega runtime."
-          ),
-        ];
+      if (notice) {
+        return [...diagnostics, notice];
       }
 
       return yield* evaluated.failure;

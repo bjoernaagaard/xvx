@@ -1,5 +1,6 @@
 import { Predicate, Schema } from "effect";
 
+import { barScale, scaleOrigin } from "./bar-channels.ts";
 import {
   collectScaleDatasets,
   dataSetSchema,
@@ -9,7 +10,6 @@ import {
 import type { DatasetLineage } from "./dataset-lineage.ts";
 import {
   channelsSchema,
-  endpointObjectSchema,
   hasGeoAreaEncoding,
   toRuleArray,
 } from "./mark-encoding.ts";
@@ -17,7 +17,7 @@ import type { EndpointObject, ProductionRule } from "./mark-encoding.ts";
 
 const projectionSchema = Schema.Struct({
   name: Schema.String,
-  type: Schema.optional(Schema.String),
+  type: Schema.optional(Schema.Unknown),
 });
 
 const compiledMarkSchema = Schema.Struct({
@@ -71,6 +71,7 @@ export interface CompiledTargets {
     readonly local: boolean;
     readonly scaleName: string;
   }[];
+  hasUnresolvedProjection: boolean;
   hasMercatorChoropleth: boolean;
   hasQuantitativeChoropleth: boolean;
   hasUnresolvedBarMark: boolean;
@@ -82,7 +83,8 @@ export interface InheritedContext {
   readonly localScales: ReadonlySet<string>;
   readonly localData: ReadonlySet<string>;
   readonly lineage: DatasetLineage;
-  readonly projections: ReadonlyMap<string, string>;
+  readonly projections: ReadonlyMap<string, string | null>;
+  readonly origins: ReadonlyMap<string, number | string | null>;
   readonly scaleDatasets: ReadonlyMap<string, ReadonlySet<string>>;
   readonly scales: ReadonlyMap<string, string>;
 }
@@ -105,45 +107,6 @@ const firstEndpoint = (rule: ProductionRule | undefined) => {
 
 const extractFieldName = (field: EndpointObject["field"]) =>
   Predicate.isString(field) ? field : undefined;
-
-const isBaseline = (anchor: EndpointObject, extent: string, raw: boolean) =>
-  anchor.value === 0 ||
-  (anchor.scale !== undefined && Predicate.isNumber(anchor.value)) ||
-  anchor.group === extent ||
-  anchor.signal === extent ||
-  (!raw && (anchor.signal !== undefined || anchor.value !== undefined));
-
-const magnitudeScale = (
-  measure: EndpointObject,
-  anchor: EndpointObject,
-  stacks: ReadonlySet<string>,
-  raw: boolean,
-  extent: string
-) => {
-  if (
-    measure.scale === undefined ||
-    !Predicate.isString(measure.field) ||
-    measure.test !== undefined ||
-    anchor.test !== undefined ||
-    (anchor.scale !== undefined && anchor.scale !== measure.scale)
-  ) {
-    return null;
-  }
-
-  if (Predicate.isString(anchor.field)) {
-    return stacks.has(measure.field) &&
-      stacks.has(anchor.field) &&
-      measure.field !== anchor.field
-      ? measure.scale
-      : undefined;
-  }
-
-  if (Predicate.isObject(anchor.field)) {
-    return anchor.field["group"] === extent ? measure.scale : undefined;
-  }
-
-  return isBaseline(anchor, extent, raw) ? measure.scale : null;
-};
 
 const isScaleBlocked = (
   scaleName: string,
@@ -202,11 +165,7 @@ const inspectBarMark = (
       toRuleArray(rule).some((entry) =>
         bins.has(extractFieldName(entry.field) ?? "")
       )
-    ) ||
-    (ctx.raw &&
-      toRuleArray(update.fillOpacity).some(
-        (entry) => entry.signal !== undefined
-      ))
+    )
   ) {
     return;
   }
@@ -221,22 +180,15 @@ const inspectAxes = (
   stacks: ReadonlySet<string>,
   dataName: string
 ) => {
-  for (const axis of ["y", "x"] as const) {
-    const first = update[axis];
-    const second = axis === "y" ? update.y2 : update.x2;
+  let ambiguous = false;
 
-    if (
-      !Schema.is(endpointObjectSchema)(first) ||
-      !Schema.is(endpointObjectSchema)(second)
-    ) {
+  for (const axis of ["y", "x"] as const) {
+    const scaleName = barScale(update, axis, ctx, stacks, dataName);
+
+    if (scaleName === null) {
+      ambiguous = true;
       continue;
     }
-
-    const extent = axis === "y" ? "height" : "width";
-
-    const scaleName =
-      magnitudeScale(first, second, stacks, ctx.raw, extent) ??
-      magnitudeScale(second, first, stacks, ctx.raw, extent);
 
     if (
       Predicate.isString(scaleName) &&
@@ -251,6 +203,10 @@ const inspectAxes = (
 
       return;
     }
+  }
+
+  if (ambiguous) {
+    targets.hasUnresolvedBarMark = true;
   }
 };
 
@@ -283,10 +239,22 @@ const inspectChoroplethMark = (
 
   const projName = geoTransform?.projection ?? "projection";
 
+  if (ctx.projections.get(projName) === null) {
+    targets.hasUnresolvedProjection = true;
+  }
+
   if (ctx.projections.get(projName) === "mercator") {
     targets.hasMercatorChoropleth = true;
   }
 
+  inspectFill(update, ctx, targets);
+};
+
+const inspectFill = (
+  update: typeof channelsSchema.Type | undefined,
+  ctx: InheritedContext,
+  targets: CompiledTargets
+) => {
   const opacity = [update?.fillOpacity, update?.opacity].flatMap(toRuleArray);
 
   if (
@@ -350,6 +318,7 @@ const inspectArc = (
   if (
     mark.type === "arc" &&
     mark.from?.data !== undefined &&
+    !ctx.lineage.hierarchies.has(mark.from.data) &&
     (!ctx.raw ||
       ctx.lineage.pieDatasets.has(mark.from.data) ||
       [update.startAngle, update.endAngle].some((rule) =>
@@ -364,6 +333,20 @@ const inspectArc = (
       dataName: mark.from.data,
     });
   }
+};
+
+const groupProjections = (mark: CompiledMark, inherited: InheritedContext) => {
+  const projections = new Map(inherited.projections);
+
+  for (const proj of mark.projections ?? []) {
+    const type = proj.type ?? "mercator";
+    projections.set(
+      proj.name,
+      Predicate.isString(type) ? type.toLowerCase() : null
+    );
+  }
+
+  return projections;
 };
 
 /** Walks compiled Vega mark groups to classify magnitude bars, pie arcs, choropleths, and time-series marks. */
@@ -386,9 +369,11 @@ export const collectCompiledTargets = (
     }
 
     const scales = new Map(inherited.scales);
+    const origins = new Map(inherited.origins);
 
     for (const scale of rawMark.scales ?? []) {
       scales.set(scale.name, scale.type ?? "linear");
+      origins.set(scale.name, scaleOrigin(scale));
     }
 
     const scaleDatasets = collectScaleDatasets(
@@ -396,13 +381,7 @@ export const collectCompiledTargets = (
       inherited.scaleDatasets
     );
 
-    const projections = new Map(inherited.projections);
-
-    for (const proj of rawMark.projections ?? []) {
-      if (proj.type !== undefined) {
-        projections.set(proj.name, proj.type.toLowerCase());
-      }
-    }
+    const projections = groupProjections(rawMark, inherited);
 
     const groupDatasets =
       rawMark.from?.facet === undefined
@@ -429,6 +408,7 @@ export const collectCompiledTargets = (
       ]),
       lineage,
       projections,
+      origins,
       scaleDatasets,
       scales,
     };

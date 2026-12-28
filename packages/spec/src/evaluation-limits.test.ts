@@ -68,7 +68,7 @@ describe("offline Vega", () => {
         marks: [
           {
             type: "group",
-            scales: [{ ...scale, domain: [0, 1] }],
+            scales: [{ ...scale, range: "width", domain: [0, 1] }],
             data: [{ name: "t", values: [{ x: 1 }] }],
             marks: [
               {
@@ -248,6 +248,16 @@ describe("offline Vega", () => {
           ],
         },
         { scales: [{ ...scale, bins: { step: 0.00001 } }] },
+        {
+          scales: [
+            {
+              ...scale,
+              domain: [60_000, 60_001],
+              zero: true,
+              bins: { step: 1 },
+            },
+          ],
+        },
       ]) {
         const notices = yield* inspect(spec);
         expect(notices).toMatchObject([{ outcome: "cantTell" }]);
@@ -263,6 +273,197 @@ describe("offline Vega", () => {
       );
 
       expect(lite).toMatchObject([{ outcome: "cantTell" }]);
+    })
+  );
+});
+
+const lite = (spec: Schema.JsonObject) =>
+  lintVegaLiteSpec(JSON.stringify(spec), "example.vl.json");
+
+const incomplete = {
+  ruleId: "spec/incomplete-evaluation",
+  outcome: "cantTell",
+};
+
+const values = [
+  { v: 30, c: "a", r: "x" },
+  { v: 50, c: "b", r: "y" },
+];
+
+describe("offline limits", () => {
+  effectTest(
+    "denies signal and delimited formats in both grammars while permitting JSON",
+    Effect.gen(function* formats() {
+      const input = { values: "a,b\n1,2", format: { type: { signal: "f" } } };
+
+      const vega = yield* inspect({
+        signals: [{ name: "f", value: "csv" }],
+        data: [{ ...input, name: "t" }],
+      });
+
+      expect(vega).toMatchObject([incomplete]);
+
+      const vl = yield* lite({
+        params: [{ name: "f", value: "csv" }],
+        data: input,
+        mark: "point",
+      });
+
+      expect(vl).toMatchObject([incomplete]);
+
+      const group = yield* inspect({
+        marks: [
+          {
+            type: "group",
+            data: [
+              { name: "t", values: input.values, format: { type: "tsv" } },
+            ],
+          },
+        ],
+      });
+
+      expect(group).toMatchObject([incomplete]);
+
+      const json = yield* inspect({
+        signals: [{ name: "prop", value: "rows" }],
+        data: [
+          {
+            name: "t",
+            values: JSON.stringify({ rows: values }),
+            format: { type: "json", property: { signal: "prop" } },
+          },
+        ],
+      });
+
+      expect(json).toEqual([]);
+    })
+  );
+
+  effectTest(
+    "limits cross products, encoded JSON rows, sampling and signal or oversized tick counts",
+    Effect.gen(function* limits() {
+      const signals = [{ name: "n", value: 5 }];
+      const axis = { scale: "size", orient: "left" };
+
+      for (const spec of [
+        {
+          data: [
+            {
+              name: "t",
+              transform: [
+                { type: "sequence", start: 0, stop: 1500 },
+                { type: "cross" },
+              ],
+            },
+          ],
+        },
+        {
+          signals: [{ name: "crossOn", value: true }],
+          data: [
+            {
+              name: "t",
+              values: Array.from({ length: 1500 }, (_, i) => ({ a: i, b: i })),
+              transform: [
+                {
+                  type: "aggregate",
+                  groupby: ["a", "b"],
+                  cross: { signal: "crossOn" },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          data: [
+            {
+              name: "t",
+              values: JSON.stringify(
+                Array.from({ length: 60_000 }, () => ({}))
+              ),
+              format: { type: "json" },
+            },
+          ],
+        },
+        {
+          data: [
+            {
+              name: "t",
+              values,
+              transform: [{ type: "kde", field: "v", steps: 60_000 }],
+            },
+          ],
+        },
+        {
+          signals,
+          data: [
+            {
+              name: "t",
+              values,
+              transform: [{ type: "kde", field: "v", steps: { signal: "n" } }],
+            },
+          ],
+        },
+        {
+          data: [
+            {
+              name: "t",
+              transform: [
+                {
+                  type: "density",
+                  distribution: { function: "normal" },
+                  extent: [0, 5],
+                  steps: 60_000,
+                },
+              ],
+            },
+          ],
+        },
+        {
+          signals,
+          scales: [scale],
+          axes: [{ ...axis, tickCount: { signal: "n" } }],
+        },
+        { scales: [scale], axes: [{ ...axis, tickCount: 60_000 }] },
+      ]) {
+        const notices = yield* inspect(spec);
+        expect(notices).toMatchObject([incomplete]);
+      }
+    })
+  );
+  effectTest(
+    "redacts compiler values without losing known categories",
+    Effect.gen(function* errors() {
+      const secret = "PRIVATE_NOTEBOOK_TEXT";
+
+      for (const [spec, reason] of [
+        [
+          { mark: "point", transform: [{ filter: { field: secret } }] },
+          "Invalid field predicate",
+        ],
+        [{ title: secret }, "Invalid specification"],
+        [
+          {
+            mark: "point",
+            encoding: { x: { datum: { month: secret }, type: "temporal" } },
+          },
+          "Invalid month",
+        ],
+        [
+          { mark: "point", transform: [{ as: "bad", calculate: "(" }] },
+          "Unexpected end of input",
+        ],
+      ] as const) {
+        const result = yield* Effect.result(lite(spec));
+        expect(Result.isFailure(result)).toBe(true);
+
+        if (Result.isFailure(result)) {
+          expect(result.failure).toMatchObject({
+            cause: reason,
+            stage: "compile",
+          });
+          expect(JSON.stringify(result.failure)).not.toContain(secret);
+        }
+      }
     })
   );
 });

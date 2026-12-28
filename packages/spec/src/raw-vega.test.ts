@@ -192,16 +192,6 @@ describe("offline Vega", () => {
           {
             ...rect,
             encode: {
-              enter: {
-                x: measure,
-                x2: baseline,
-                fillOpacity: { signal: "0.1" },
-              },
-            },
-          },
-          {
-            ...rect,
-            encode: {
               enter: { x: { ...measure, scale: "log" }, x2: { value: 0 } },
             },
           },

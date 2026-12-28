@@ -1,10 +1,11 @@
 import { decodeLenient } from "@xvx/core";
 import { Effect, pipe, Predicate, Schema } from "effect";
-import { loader, logger, None, parse, View } from "vega";
-import type { Spec } from "vega";
+import { loader, logger, None, parse } from "vega";
+import type { Spec, View } from "vega";
 import { compile } from "vega-lite";
 import type { TopLevelSpec } from "vega-lite";
 
+import { scaleOrigin } from "./bar-channels.ts";
 import { collectCompiledTargets } from "./compiled-marks.ts";
 import type { CompiledTargets } from "./compiled-marks.ts";
 import {
@@ -12,7 +13,12 @@ import {
   dataSetSchema,
   extendDatasetLineage,
 } from "./dataset-lineage.ts";
-import { boundedInterpreter, checkRuntime } from "./evaluation-limits.ts";
+import {
+  boundedInterpreter,
+  checkRuntime,
+  checkScope,
+} from "./evaluation-limits.ts";
+import { createOfflineView } from "./offline-view.ts";
 import { SpecLintError } from "./spec-error.ts";
 
 const isTopLevelSpec = (value: unknown): value is TopLevelSpec =>
@@ -38,6 +44,7 @@ export interface RealizedPieMark {
 
 export interface EvaluatedVegaSpec {
   readonly blockedExternal: boolean;
+  readonly hasUnresolvedProjection: boolean;
   readonly hasMercatorChoropleth: boolean;
   readonly hasQuantitativeChoropleth: boolean;
   readonly hasUnresolvedBarMark: boolean;
@@ -121,10 +128,20 @@ const createOfflineLoader = (onBlocked: () => void) => {
   return instance;
 };
 
-const evaluationError = (cause: unknown) =>
-  cause instanceof SpecLintError
-    ? cause
-    : new SpecLintError({ cause: "Vega evaluation failed", stage: "evaluate" });
+const evaluationError = (cause: unknown) => {
+  if (cause instanceof SpecLintError) {
+    return cause;
+  }
+
+  if (cause instanceof TypeError && cause.message.includes("getContext")) {
+    return new SpecLintError({ cause: "Canvas unavailable", stage: "canvas" });
+  }
+
+  return new SpecLintError({
+    cause: "Vega evaluation failed",
+    stage: "evaluate",
+  });
+};
 
 /** Runs a validated raw or compiled Vega spec with offline loading and interpreted expressions. */
 export const runVega = (compiled: Spec, raw: boolean) =>
@@ -155,15 +172,20 @@ export const runVega = (compiled: Spec, raw: boolean) =>
         Effect.try({
           catch: evaluationError,
           try: () => {
+            checkScope(compiled, raw);
             const runtime = parse(compiled, {}, { ast: true });
-            checkRuntime(runtime);
+            const rowBudget = checkRuntime(runtime, raw);
 
-            return new View(runtime, {
-              expr: boundedInterpreter(),
-              loader: offlineLoader,
-              logger: vegaLogger,
-              renderer: "none",
-            });
+            return createOfflineView(
+              runtime,
+              {
+                expr: boundedInterpreter(),
+                loader: offlineLoader,
+                logger: vegaLogger,
+                renderer: "none",
+              },
+              rowBudget
+            );
           },
         }),
         (instance) =>
@@ -187,15 +209,16 @@ export const runVega = (compiled: Spec, raw: boolean) =>
         rootScales.set(scale.name, scale.type ?? "linear");
       }
 
-      const rootProjections = new Map<string, string>();
+      const rootProjections = new Map<string, string | null>();
 
       for (const proj of compiled.projections ?? []) {
         const type =
           proj.type ?? compiled.config?.projection?.type ?? "mercator";
 
-        if (Predicate.isString(type)) {
-          rootProjections.set(proj.name, type.toLowerCase());
-        }
+        rootProjections.set(
+          proj.name,
+          Predicate.isString(type) ? type.toLowerCase() : null
+        );
       }
 
       const parsedRootData = (compiled.data ?? []).filter((entry) =>
@@ -209,6 +232,7 @@ export const runVega = (compiled: Spec, raw: boolean) =>
         arcMarks: [],
         bars: [],
         hasMercatorChoropleth: false,
+        hasUnresolvedProjection: false,
         hasQuantitativeChoropleth: false,
         hasUnresolvedBarMark: false,
         verticalTimeSeriesMarks: [],
@@ -222,6 +246,12 @@ export const runVega = (compiled: Spec, raw: boolean) =>
           localData: new Set(),
           localScales: new Set(),
           projections: rootProjections,
+          origins: new Map(
+            (compiled.scales ?? []).map((scale) => [
+              scale.name,
+              scaleOrigin(scale),
+            ])
+          ),
           scaleDatasets: rootScaleDatasets,
           scales: rootScales,
         },
@@ -273,6 +303,7 @@ export const runVega = (compiled: Spec, raw: boolean) =>
 
       return {
         blockedExternal,
+        hasUnresolvedProjection: targets.hasUnresolvedProjection,
         hasMercatorChoropleth: targets.hasMercatorChoropleth,
         hasQuantitativeChoropleth: targets.hasQuantitativeChoropleth,
         hasUnresolvedBarMark: targets.hasUnresolvedBarMark,
@@ -283,6 +314,23 @@ export const runVega = (compiled: Spec, raw: boolean) =>
     })
   );
 
+const compilerError = (cause: unknown) => {
+  const category =
+    cause instanceof Error
+      ? [
+          "Invalid field predicate",
+          "Invalid month",
+          "Unexpected end of input",
+          "Invalid specification",
+        ].find((prefix) => cause.message.startsWith(prefix))
+      : undefined;
+
+  return new SpecLintError({
+    cause: category ?? "Invalid Vega-Lite input",
+    stage: "compile",
+  });
+};
+
 /** Compiles and evaluates a Vega-Lite JSON specification offline to inspect realized marks and scales. */
 export const evaluateVegaSpec = (source: string) =>
   Effect.gen(function* evalSpec() {
@@ -292,7 +340,7 @@ export const evaluateVegaSpec = (source: string) =>
     )(source);
 
     const compiled = yield* Effect.try({
-      catch: (cause) => new SpecLintError({ cause, stage: "compile" }),
+      catch: compilerError,
       try: () => compile(topLevelSpec, { logger: logger(None) }).spec,
     });
 

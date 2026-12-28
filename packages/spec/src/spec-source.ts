@@ -2,6 +2,7 @@ import { decodeLenientResult } from "@xvx/core";
 import { Effect, Predicate, Result, Schema } from "effect";
 import type { Scope, Spec } from "vega";
 
+import type { scaleTypeSchema } from "./dataset-lineage.ts";
 import { SpecLintError } from "./spec-error.ts";
 
 const RAW =
@@ -32,6 +33,21 @@ export const detectSpecKind = (source: string) => {
   return LITE.test($schema) ? "vega-lite" : null;
 };
 
+const normalizeRange = (range: (typeof scaleTypeSchema.Type)["range"]) => {
+  if (Predicate.isObject(range) && "scheme" in range) {
+    const { scheme } = range;
+
+    if (
+      Predicate.isObject(scheme) &&
+      "name" in scheme &&
+      Predicate.isString(scheme["name"]) &&
+      Object.keys(scheme).length === 1
+    ) {
+      range["scheme"] = scheme["name"];
+    }
+  }
+};
+
 // Gap: Vega accepts only a string for a named scheme. Preserve the document for Spectral locations.
 const normalizeNamedSchemes = (scope: Scope) => {
   if (Array.isArray(scope.scales)) {
@@ -39,18 +55,7 @@ const normalizeNamedSchemes = (scope: Scope) => {
       const range =
         Predicate.isObject(scale) && "range" in scale ? scale.range : undefined;
 
-      if (Predicate.isObject(range) && "scheme" in range) {
-        const { scheme } = range;
-
-        if (
-          Predicate.isObject(scheme) &&
-          "name" in scheme &&
-          Predicate.isString(scheme["name"]) &&
-          Object.keys(scheme).length === 1
-        ) {
-          range["scheme"] = scheme["name"];
-        }
-      }
+      normalizeRange(range);
     }
   }
 
@@ -97,6 +102,10 @@ export const prepareVegaSource = (source: string) =>
       }
 
       normalizeNamedSchemes(spec);
+
+      for (const range of Object.values(spec.config?.range ?? {})) {
+        normalizeRange(range);
+      }
 
       return {
         spec,

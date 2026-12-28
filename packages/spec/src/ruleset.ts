@@ -129,7 +129,12 @@ export const VEGA_RULESET: RulesetDefinition = {
     ),
     "color/no-rainbow-palette": {
       ...XVX_SPECTRAL_RULESET.rules["color/no-rainbow-palette"],
-      given: ["$..scales[*].range.scheme", "$..scales[*].range.scheme.name"],
+      given: [
+        "$..scales[*].range.scheme",
+        "$..scales[*].range.scheme.name",
+        "$..config.range..scheme",
+        "$..config.range..scheme.name",
+      ],
     },
     "color/palette-cvd-distinguishable": defineSpectralRule(
       {
