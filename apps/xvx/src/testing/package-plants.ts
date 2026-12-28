@@ -8,6 +8,40 @@ export interface PackagePlant extends Plant {
   readonly code: string;
 }
 
+export interface TsgoPlant extends Plant {
+  readonly severity?: "warning TS" | "error TS";
+}
+
+export const boundaryPlants: readonly TsgoPlant[] = [
+  {
+    expected: "effect(unstableApiUsage)",
+    file: "apps/xvx/src/plants/terminal.ts",
+    severity: "warning TS",
+    source: `import { Terminal } from "effect/Terminal";
+
+export const terminal = Terminal;
+`,
+  },
+  {
+    expected: "error TS2307",
+    file: "packages/spec/src/plants/deep-import.ts",
+    source: `export { value } from "@xvx/core/src/index.ts";
+`,
+  },
+  {
+    expected: "error TS6059",
+    file: "packages/core/src/plants/upward.ts",
+    source: `export { value } from "../../../spec/src/index.ts";
+`,
+  },
+  {
+    expected: "error TS6059",
+    file: "packages/render/src/plants/same-layer.ts",
+    source: `export { value } from "../../../spec/src/index.ts";
+`,
+  },
+];
+
 const importBan = (message: string) => ({
   code: "eslint(no-restricted-imports)",
   expected: message,
@@ -24,6 +58,10 @@ const propertyBan = (property: string) => ({
 });
 
 const GRAPH = importBan("The package layer graph does not allow this import.");
+
+const RUNNER = importBan(
+  "Return the Effect. Only a runtime edge file runs it."
+);
 
 const TESTING = importBan(
   "Only tests and testing folders import test helpers."
@@ -131,6 +169,7 @@ export const copy = spec;
 
 const exemptPlants: readonly PackagePlant[] = [
   ["apps/xvx/src/index.ts", "@xvx/cli"],
+  ["apps/xvx/src/playwright.ts", "@xvx/cli"],
   ["packages/core/src/schema/decode.ts", "@xvx/spec"],
   ["packages/core/src/testing/effect-test.ts", "@xvx/spec"],
   ["packages/spec/src/plants/upward.test.ts", "@xvx/render"],
@@ -182,6 +221,41 @@ const externalPlants: readonly PackagePlant[] = [
 
 const chokepointPlants: readonly PackagePlant[] = [
   {
+    ...RUNNER,
+    file: "apps/xvx/src/cli/runner.ts",
+    source: `export { runPromise } from "effect/Effect";
+`,
+  },
+  {
+    ...EXTERNAL,
+    file: "apps/xvx/src/playwright.ts",
+    source: `export { readFile } from "node:fs";
+`,
+  },
+  {
+    ...propertyBan("runPromise"),
+    file: "apps/xvx/src/plants/run-promise.ts",
+    source: `import { Effect } from "effect";
+
+export const value = Effect.runPromise(Effect.void);
+`,
+  },
+  {
+    ...propertyBan("runMain"),
+    file: "apps/xvx/src/playwright.ts",
+    source: `import { BunRuntime } from "@effect/platform-bun";
+import { Effect } from "effect";
+
+BunRuntime.runMain(Effect.void);
+`,
+  },
+  {
+    ...RUNNER,
+    file: "apps/xvx/src/playwright.ts",
+    source: `export { runSync } from "effect/Effect";
+`,
+  },
+  {
     code: "eslint(no-restricted-globals)",
     expected: "Network calls are restricted in production code.",
     file: "packages/core/src/plants/fetch.ts",
@@ -223,6 +297,27 @@ export const packagePlants: readonly PackagePlant[] = [
 
 /** Clean imports permitted by the XVX package layer graph. */
 export const cleanPackageSources: readonly Omit<Plant, "expected">[] = [
+  {
+    file: "apps/xvx/src/playwright.ts",
+    source: `import { Effect } from "effect";
+import type { Page } from "playwright";
+
+export const inspect = async (page: Page) => await Effect.runPromise(Effect.succeed(page.url()));
+`,
+  },
+  {
+    file: "apps/xvx/src/playwright.test.ts",
+    source: `export { chromium } from "playwright";
+`,
+  },
+  {
+    file: "apps/xvx/src/clean/stdin.ts",
+    source: `import { Effect } from "effect";
+import { Stdio } from "effect/Stdio";
+
+export const input = Stdio.pipe(Effect.map((io) => io.stdin));
+`,
+  },
   ...["core", "render", "spec"].map((target) => ({
     file: `apps/xvx/src/clean/to-${target}.ts`,
     source: reexport(`@xvx/${target}`),

@@ -38,6 +38,7 @@ const WORKSPACES = {
       "node:fs",
       "node:os",
       "node:path",
+      "playwright",
     ],
   },
   "packages/core": {
