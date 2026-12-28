@@ -30,7 +30,7 @@ Never build custom parsers, rule engines, spatial indices, color-math libraries,
 
 - Services use `Context.Service<Self, Shape>()("xvx/...")` classes; errors use `Data.TaggedError` (never `extends Error`).
 - Parse all external JSON and untrusted payloads through `packages/core/src/schema/decode.ts` (`decodeStrict`, `decodeLenient`, `*Result`) and `Schema.fromJsonString` (`Schema.Finite`, never `Schema.Number`, never raw `JSON.parse` in production code).
-- Only runtime edges execute Effects: `runMain` in `apps/xvx/src/index.ts`, `runPromise` in `packages/core/src/testing/effect-test.ts`.
+- Only runtime edges execute Effects: `runMain` in `apps/xvx/src/index.ts`, `runPromise` in `apps/xvx/src/playwright.ts` and `packages/core/src/testing/effect-test.ts`.
 - Keep `effect` and `@effect/platform-bun` pinned once in the root `workspaces.catalog`.
 
 ## Mechanical enforcement

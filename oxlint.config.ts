@@ -45,6 +45,18 @@ export default defineConfig({
       runner: "runMain",
       workspace: WORKSPACES["apps/xvx"],
     }),
+    exempt(["apps/xvx/src/playwright.ts"], {
+      runner: "runPromise",
+      workspace: {
+        ...WORKSPACES["apps/xvx"],
+        external: [
+          ...WORKSPACES["apps/xvx"].external.filter(
+            (pkg) => pkg !== "@effect/platform-bun"
+          ),
+          "playwright",
+        ],
+      },
+    }),
     exempt(["packages/core/src/testing/effect-test.ts"], {
       runner: "runPromise",
       testing: true,

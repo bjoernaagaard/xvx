@@ -4,6 +4,22 @@ All notable changes to XVX are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-28
+
+### Added
+
+- **Honest coverage & file validation (`@xvx/core`, `@xvx/render`, `xvx-lint`):**
+  - Added advisory `render/uninspectable-figure` (`cantTell`) rule across all five profiles for visible non-decorative `<canvas>` figures, `<img src="data:image/svg+xml...">`, and path-outlined zero-`<text>` SVGs (including Matplotlib default `<defs><path>` + `<use>` glyph outlines).
+  - Strict CLI input validation rejecting unknown file extensions (`.png`, `.pdf`, `.txt`, etc.) and empty or non-SVG `.svg` / `--input-format svg` inputs with exit `3` before launching Chrome (retaining `.json` as Vega-Lite).
+- **Multi-file CLI batching & bounded `stdin` (`xvx-lint`):**
+  - `xvx check <files...>` batches multiple specs, HTML files, and SVGs into a single `text`, flat `Diagnostic[]` `json`, or OASIS SARIF 2.1.0 output (recording failed batch inputs in SARIF `invocations`), sharing one lazily acquired `ChromeBrowser.layer` across rendered files with zero Chrome startup for spec-only batches and exit precedence `3 > 1 > 0` (`2` for invalid flags/usage).
+  - `xvx check - --input-format <svg|html|vl.json> [--stdin-filename <name>]` reads bounded UTF-8 standard input via Effect `Stdio`/`Stream` with a 16 MiB cap (aborting immediately on overflow or invalid UTF-8 with exit `3`).
+- **Page-scoped rendered audits & `xvx-lint/playwright` (`@xvx/render`, `xvx-lint`):**
+  - Extracted reusable `lintRenderedPage(page, { rootSelector?, uri })` from offline `lintRenderedHtml(html, uri)`, scoping both `AxeBuilder.include()` and every XVX DOM collector (including nested open shadow roots and `<slot>` elements) without navigating, resizing, mutating SVG transforms, leaking `message` listeners, or closing the caller's page, while restoring preloaded `window.axe` descriptors.
+  - Published Node-compatible ESM + standalone `.d.ts` subpath export `xvx-lint/playwright` (`checkPage`, `checkFigure`) with `playwright >=1.60.0 <2.0.0` peer dependency compatible with standalone CLI installs, mechanical lint enforcement banning Bun-only APIs in `playwright.ts`, caller-owned trust model documentation in `SECURITY.md`, and a Node 24 tarball consumer smoke step in CI.
+- **Live-verified recipes (`docs/RECIPES.md`, `README.md`, `apps/xvx/README.md`):**
+  - Added live-verified recipes for CLI batching/`stdin`, Matplotlib `rc_context({"svg.fonttype": "none"})` & `pytest-mpl`, Altair `to_json()`, R `svglite::stringSVG()`, R `vdiffr`, Quarto `post-render`, and Playwright Test.
+
 ## [0.1.0] - 2026-12-28
 
 ### Added

@@ -316,5 +316,26 @@
     ],
     "strength": "advisory",
     "summary": "Blocked external resources prevented complete offline rendering."
+  },
+  {
+    "applicability": "Figures drawn on `<canvas>`, SVGs embedded as `<img src=\"data:image/svg+xml...\">`, and SVGs with path outlines but no `<text>` elements.",
+    "defaultSeverity": "note",
+    "domain": "layout",
+    "expectation": "The DOM exposes labels and their bounds. XVX reports `cantTell` when it cannot reliably identify rendered text or measure its geometry.",
+    "id": "render/uninspectable-figure",
+    "layer": "render",
+    "profiles": [
+      "default",
+      "analytical",
+      "publication",
+      "accessibility",
+      "strict"
+    ],
+    "remediation": "Export the figure as inline SVG with labels preserved as `<text>` elements, or check the rendered labels and spacing manually.",
+    "sources": [
+      { "id": "chartability", "locator": "Robust", "stance": "supports" }
+    ],
+    "strength": "advisory",
+    "summary": "XVX could not verify the figure’s text layout."
   }
 ]

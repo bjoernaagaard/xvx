@@ -22,8 +22,8 @@ bun run verify
 2. `bun lint --deny-warnings` (native Oxlint + type-aware via `ultracite/oxlint/core`, `anti-slop`, `@interfere/landmines`, and XVX package-graph policy)
 3. `bun check -b` (native Bun TypeScript checker across every workspace project)
 4. `bunx --bun effect-tsgo tsc -b --force` (strict Effect 4.2.2 diagnostics)
-5. `bun run verify:build` (bundles `apps/xvx/dist/index.js`)
-6. `bun test --parallel=8 --isolate=modules --timeout=30000` (unit, integration, and toolchain regression suites)
+5. `bun run verify:build` (bundles `apps/xvx/dist/index.js`, `apps/xvx/dist/playwright.js`, and `apps/xvx/dist/playwright.d.ts`)
+6. `bun test --parallel=4 --isolate=modules --timeout=30000` (unit, integration, and toolchain regression suites)
 
 To format and apply safe lint fixes:
 
@@ -46,11 +46,14 @@ Install from npm (once published) or run directly from a clone:
 bunx xvx-lint check chart.vl.json
 bun add -g xvx-lint && xvx check chart.vl.json --profile strict --format sarif
 
-# Or run the local bundle from this repository
-bun apps/xvx/dist/index.js check chart.vl.json
-bun apps/xvx/dist/index.js check chart.vl.json --profile strict --format sarif
+# Batch multiple figures in one invocation (lazy shared Chrome for HTML/SVG)
+xvx check chart.vl.json report.html figure.svg --format sarif
 
-# Lint a rendered HTML figure, data table, dashboard, or standalone SVG
+# Read from standard input (16 MiB cap, strict UTF-8)
+cat chart.svg | xvx check - --input-format svg --stdin-filename sales.svg
+cat chart.vl.json | xvx check - --input-format vl.json --stdin-filename sales.vl.json
+
+# Or run the local bundle from this repository
 bun apps/xvx/dist/index.js check figure.html
 bun apps/xvx/dist/index.js check chart.svg --profile accessibility
 
@@ -58,17 +61,40 @@ bun apps/xvx/dist/index.js check chart.svg --profile accessibility
 bun apps/xvx/dist/index.js rules --profile default
 ```
 
-Exit codes: `0` when no blocking (`error`) failures occur, `1` when blocking lint failures occur, `2` on invalid CLI usage, and `3` on input read, parse, or engine execution failures.
+Supported file extensions are `.vl.json`, `.json`, `.html`, `.htm`, and `.svg`. Unknown extensions exit `3`. When a rendered figure draws on `<canvas>`, embeds an SVG data URI in `<img>`, or outlines text as `<path>` glyphs with no visible `<text>` elements (such as Matplotlib's default `svg.fonttype = "path"`), `render/uninspectable-figure` emits a `cantTell` notice.
+
+Exit codes follow `3 > 1 > 0` precedence in multi-file batches: `0` when no blocking (`error`) failures occur, `1` when blocking lint failures occur, `2` on invalid CLI usage, and `3` on input read, unsupported extension, parse, or engine execution failures.
+
+## Playwright integration (`xvx-lint/playwright`)
+
+`xvx-lint/playwright` exports `checkPage` and `checkFigure` as Node-compatible ESM with TypeScript declarations for Playwright Test suites:
+
+```ts
+import { expect, test } from "@playwright/test";
+import { checkFigure } from "xvx-lint/playwright";
+
+test("figure has no blocking diagnostics", async ({ page }) => {
+  await page.goto("http://localhost:3000/report");
+  const diagnostics = await checkFigure(page, "#sales-chart");
+  const errors = diagnostics.filter(
+    (d) => d.outcome === "failed" && d.severity === "error"
+  );
+  expect(errors).toEqual([]);
+});
+```
+
+Use `checkPage(page, { rootSelector })` to audit a full page or pass `profile` and `uri` options. `xvx-lint` declares `playwright >=1.60.0 <2.0.0` as a peer dependency. When pinning an older `@playwright/test` on a fresh npm install without listing `playwright`, pin `playwright` to the same version in `package.json` to avoid duplicate `Page` types. See [SECURITY.md](SECURITY.md#caller-owned-page-audits) for the caller-owned browser trust model and [docs/RECIPES.md](docs/RECIPES.md) for live-verified Matplotlib, `pytest-mpl`, Altair, R `svglite`/`vdiffr`, Quarto, and Playwright recipes.
 
 ## Documentation
 
 Start with [AGENTS.md](AGENTS.md) and [docs/CODING_RULES.md](docs/CODING_RULES.md).
 
-1. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): two-engine design, zero-bespoke component choices, profiles, and SARIF 2.1.0 output.
-2. [docs/PACKAGE_LAYERS.md](docs/PACKAGE_LAYERS.md): workspace DAG, entrypoints, type checks, and import bans.
-3. [docs/RULE_DESIGN.md](docs/RULE_DESIGN.md): W3C ACT 1.1 rule structure, synthesized corpus methodology, profiles, and copyright boundaries.
-4. [REVIEW.md](REVIEW.md) and [SECURITY.md](SECURITY.md): code review priorities and security boundaries.
-5. [CHANGELOG.md](CHANGELOG.md): release history.
+1. [docs/RECIPES.md](docs/RECIPES.md): live-verified recipes for Python (Matplotlib, `pytest-mpl`, Altair), R (`svglite`, `vdiffr`), Quarto `post-render`, Playwright Test, CLI batching, and `stdin`.
+2. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): two-engine design, zero-bespoke component choices, profiles, and SARIF 2.1.0 output.
+3. [docs/PACKAGE_LAYERS.md](docs/PACKAGE_LAYERS.md): workspace DAG, entrypoints, type checks, and import bans.
+4. [docs/RULE_DESIGN.md](docs/RULE_DESIGN.md): W3C ACT 1.1 rule structure, synthesized corpus methodology, profiles, and copyright boundaries.
+5. [REVIEW.md](REVIEW.md) and [SECURITY.md](SECURITY.md): code review priorities and security boundaries.
+6. [CHANGELOG.md](CHANGELOG.md): release history.
 
 ## License
 

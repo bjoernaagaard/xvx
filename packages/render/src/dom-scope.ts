@@ -1,0 +1,93 @@
+/** Page-side view of the audited DOM that treats open shadow roots as part of the document. */
+export interface AuditScope {
+  /** Returns the element followed by its rendered ancestors, crossing slots and shadow hosts. */
+  readonly ancestorsOf: (element: Element) => readonly Element[];
+  /** Like `ancestorsOf`, without `display: contents` elements, whose background, opacity, and clipping never apply. */
+  readonly boxAncestorsOf: (element: Element) => readonly Element[];
+  readonly findById: (from: Element, id: string) => Element | null;
+  readonly isInRoots: (element: Element) => boolean;
+  readonly queryAll: (selector: string) => readonly Element[];
+  readonly roots: readonly Element[];
+  readonly selectorOf: (element: Element) => string;
+  readonly svgTexts: readonly Element[];
+  readonly svgs: readonly Element[];
+}
+
+export interface TextLookup {
+  readonly indices: readonly number[];
+  readonly scope: AuditScope;
+}
+
+declare global {
+  interface Window {
+    readonly axe?: {
+      readonly setup?: (node?: Document | Element) => void;
+      readonly teardown?: () => void;
+      readonly utils?: {
+        readonly getSelector?: (node: Element) => string | string[];
+      };
+    };
+  }
+}
+
+/** Browser-executed factory for the scope object every collector shares, so text indices resolve to the same elements in each of them. */
+export const createAuditScope = (roots: readonly Element[]) => {
+  const trees: (Document | ShadowRoot)[] = [document];
+  const hosts = new Map<Node, Element>();
+
+  // Gap: querySelectorAll stops at shadow boundaries and no platform API pierces them, so visit each open shadowRoot; the array grows while it is iterated to reach nested roots.
+  for (const tree of trees) {
+    for (const element of tree.querySelectorAll("*")) {
+      if (element.shadowRoot !== null) {
+        trees.push(element.shadowRoot);
+        hosts.set(element.shadowRoot, element);
+      }
+    }
+  }
+
+  const queryAll = (selector: string) =>
+    trees.flatMap((tree) => [...tree.querySelectorAll(selector)]);
+
+  const ancestorsOf = (element: Element) => {
+    const ancestors: Element[] = [];
+    let current: Element | null = element;
+
+    while (current !== null) {
+      ancestors.push(current);
+      current =
+        current.assignedSlot ??
+        current.parentElement ??
+        hosts.get(current.getRootNode()) ??
+        null;
+    }
+
+    return ancestors;
+  };
+
+  return {
+    ancestorsOf,
+    boxAncestorsOf: (element) =>
+      ancestorsOf(element).filter(
+        (ancestor) => getComputedStyle(ancestor).display !== "contents"
+      ),
+    findById: (from, id) => {
+      const selector = `#${CSS.escape(id)}`;
+      const tree = trees.find((candidate) => candidate === from.getRootNode());
+
+      return tree?.querySelector(selector) ?? document.querySelector(selector);
+    },
+    isInRoots: (element) =>
+      ancestorsOf(element).some((ancestor) => roots.includes(ancestor)),
+    queryAll,
+    roots,
+    selectorOf: (element) =>
+      [
+        window.axe?.utils?.getSelector?.(element) ??
+          element.tagName.toLowerCase(),
+      ]
+        .flat()
+        .join(" >>> "),
+    svgTexts: queryAll("svg text"),
+    svgs: queryAll("svg"),
+  } satisfies AuditScope;
+};

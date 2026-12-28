@@ -10,9 +10,9 @@ import type { Diagnostic, LabelBox } from "@xvx/core";
 import type {
   OverflowMetrics,
   RotatedLabelBox,
-  SvgTextSample,
   TableCellSample,
-} from "./inspect-dom.ts";
+} from "./dom-collect.ts";
+import type { SvgTextSample } from "./inspect-dom.ts";
 
 const NUMERIC_CELL =
   /^(?:\([+\-−]?(?:[$€£¥])?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?\)|[+\-−]?(?:[$€£¥])?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?)$/u;
@@ -345,7 +345,7 @@ export const checkNumericTableCells = (
   return diagnostics;
 };
 
-/** Checks whether the rendered document overflows its desktop viewport horizontally. */
+/** Checks whether an audit root (the document or a scoped container) overflows horizontally. */
 export const checkOverflow = (overflow: OverflowMetrics, uri: string) => {
   if (overflow.scrollWidth <= overflow.clientWidth) {
     return [];
@@ -360,8 +360,8 @@ export const checkOverflow = (overflow: OverflowMetrics, uri: string) => {
       fix:
         meta?.remediation ??
         "Make figure containers responsive so the layout fits the viewport width.",
-      location: { selector: "html", uri },
-      message: `Rendered figure overflows horizontally (${overflow.scrollWidth}px content in ${overflow.clientWidth}px viewport).`,
+      location: { selector: overflow.selector, uri },
+      message: `Rendered figure overflows horizontally (${overflow.scrollWidth}px content in ${overflow.clientWidth}px ${overflow.selector === "html" ? "viewport" : "container"}).`,
       outcome: "failed",
       ruleId,
       severity: meta?.defaultSeverity ?? "warning",

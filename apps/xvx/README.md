@@ -6,8 +6,9 @@ Every diagnostic reports what failed, exact location (JSON line/column/path or C
 
 ## Requirements
 
-- [Bun](https://bun.sh) `>= 1.5.0`
+- [Bun](https://bun.sh) `>= 1.5.0` (for the `xvx` / `xvx-lint` CLI) or Node.js ESM (for the `xvx-lint/playwright` subpath)
 - Google Chrome (for rendered HTML/SVG inspection via Playwright `channel: "chrome"`)
+- Peer dependency: `playwright >=1.60.0 <2.0.0`
 
 ## Install & Usage
 
@@ -17,11 +18,40 @@ bunx xvx-lint check chart.vl.json
 bunx xvx-lint check report.html --profile publication --format sarif
 bunx xvx-lint check figure.svg --profile accessibility --format json
 
+# Batch multiple figures in one invocation (lazy shared Chrome for HTML/SVG)
+xvx check chart.vl.json report.html figure.svg --format sarif
+
+# Pipe from standard input (16 MiB cap, strict UTF-8)
+cat chart.svg | xvx check - --input-format svg --stdin-filename sales.svg
+cat chart.vl.json | xvx check - --input-format vl.json --stdin-filename sales.vl.json
+
 # Or install globally to use the `xvx` command
 bun add -g xvx-lint
 xvx check chart.vl.json --profile strict
 xvx rules --profile default
 ```
+
+Supported file extensions are `.vl.json`, `.json`, `.html`, `.htm`, and `.svg`; unknown extensions exit `3`. When a rendered figure uses `<canvas>`, an `<img src="data:image/svg+xml...">`, or path-outlined glyphs with no visible `<text>` elements (for example Matplotlib's default `svg.fonttype = "path"`), `render/uninspectable-figure` emits a `cantTell` notice.
+
+## Playwright Test (`xvx-lint/playwright`)
+
+`xvx-lint/playwright` exports `checkPage` and `checkFigure` for auditing caller-owned Playwright pages:
+
+```ts
+import { expect, test } from "@playwright/test";
+import { checkFigure } from "xvx-lint/playwright";
+
+test("figure has no blocking diagnostics", async ({ page }) => {
+  await page.goto("http://localhost:3000/report");
+  const diagnostics = await checkFigure(page, "#sales-chart");
+  const errors = diagnostics.filter(
+    (d) => d.outcome === "failed" && d.severity === "error"
+  );
+  expect(errors).toEqual([]);
+});
+```
+
+Use `checkPage(page, { rootSelector })` to audit a full page or pass `profile` and `uri` options. When pinning an older `@playwright/test` on a fresh npm install without listing `playwright`, pin `playwright` to the exact same version in `package.json` so npm resolves a single copy and avoids duplicate `Page` types. See the [caller-owned page security guide](https://github.com/bjoernaagaard/xvx/blob/main/SECURITY.md#caller-owned-page-audits) before auditing untrusted content.
 
 ## Profiles
 
@@ -33,12 +63,15 @@ xvx rules --profile default
 
 ## Exit Codes
 
+In multi-file batches, exit precedence is `3 > 1 > 0`:
+
 - `0`: no blocking (`error`) failures.
 - `1`: one or more blocking (`error`) failures.
 - `2`: invalid CLI usage.
-- `3`: input read, parse, or engine execution failure.
+- `3`: input read, unsupported extension, parse, or engine execution failure.
 
 ## Repository & License
 
+- Recipes (Matplotlib, `pytest-mpl`, Altair, R `svglite`/`vdiffr`, Quarto, Playwright): [docs/RECIPES.md](https://github.com/bjoernaagaard/xvx/blob/main/docs/RECIPES.md)
 - Source & documentation: [github.com/bjoernaagaard/xvx](https://github.com/bjoernaagaard/xvx)
 - License: MIT

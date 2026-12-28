@@ -48,4 +48,4 @@ Every diagnostic follows an agent-first structure:
 ## CLI lazy loading and exit codes
 
 - `apps/xvx/src/cli/main.ts` dynamically imports `@xvx/spec` or `@xvx/render` only when needed so `xvx rules` and spec checks never pay Playwright startup cost.
-- `0` = no blocking (`error`) failures, `1` = one or more blocking lint failures (`LintFailedError`), `2` = invalid CLI invocation (`UsageError`, written to stderr), `3` = input read, decode, or engine error (`InputReadError`, `SchemaDecodeError`, `SpecLintError`, `RenderLintError`).
+- `0` = no blocking (`error`) failures, `1` = one or more blocking lint failures (`LintFailedError`), `2` = invalid CLI invocation (`UsageError`, written to stderr), `3` = input read, decode, or engine error (`InputError`, `BatchFailedError`, `SchemaDecodeError`, `SpecLintError`, `RenderLintError`).

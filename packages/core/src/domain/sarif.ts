@@ -5,6 +5,7 @@ import type {
   Region,
   ReportingDescriptor,
   Result,
+  Run,
 } from "sarif";
 
 import { getRuleMetadata } from "../catalog/rules.ts";
@@ -86,7 +87,8 @@ const toSarifRule = (id: string) => {
 /** Serializes XVX diagnostics to a SARIF 2.1.0 log object. */
 export const toSarifLog = (
   diagnostics: readonly Diagnostic[],
-  toolVersion: string
+  toolVersion: string,
+  executionErrors: readonly string[] = []
 ) => {
   const uniqueRuleIds = [...new Set(diagnostics.map((item) => item.ruleId))];
 
@@ -96,21 +98,33 @@ export const toSarifLog = (
     .map(toSarifResult)
     .toArray();
 
+  const run: Run = {
+    results,
+    tool: {
+      driver: {
+        informationUri: "https://github.com/bjoernaagaard/xvx",
+        name: "xvx",
+        rules: uniqueRuleIds.map(toSarifRule),
+        version: toolVersion,
+      },
+    },
+  };
+
+  if (executionErrors.length > 0) {
+    run.invocations = [
+      {
+        executionSuccessful: false,
+        toolExecutionNotifications: executionErrors.map((text) => ({
+          level: "error" as const,
+          message: { text },
+        })),
+      },
+    ];
+  }
+
   return {
     $schema: SARIF_SCHEMA,
-    runs: [
-      {
-        results,
-        tool: {
-          driver: {
-            informationUri: "https://github.com/bjoernaagaard/xvx",
-            name: "xvx",
-            rules: uniqueRuleIds.map(toSarifRule),
-            version: toolVersion,
-          },
-        },
-      },
-    ],
+    runs: [run],
     version: SARIF_VERSION,
   } satisfies Log;
 };

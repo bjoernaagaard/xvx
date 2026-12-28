@@ -22,7 +22,7 @@
     },
     "apps/xvx": {
       "name": "xvx-lint",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "bin": {
         "xvx": "dist/index.js",
         "xvx-lint": "dist/index.js",
@@ -34,7 +34,6 @@
         "@stoplight/spectral-parsers": "1.0.5",
         "@stoplight/spectral-ref-resolver": "1.0.5",
         "axe-core": "4.14.1",
-        "playwright": "1.66.1",
       },
       "devDependencies": {
         "@effect/platform-bun": "catalog:",
@@ -42,11 +41,15 @@
         "@xvx/render": "workspace:*",
         "@xvx/spec": "workspace:*",
         "effect": "catalog:",
+        "playwright": "1.66.1",
+      },
+      "peerDependencies": {
+        "playwright": ">=1.60.0 <2.0.0",
       },
     },
     "packages/core": {
       "name": "@xvx/core",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "colorjs.io": "0.7.1",
         "culori": "4.0.2",
@@ -61,7 +64,7 @@
     },
     "packages/render": {
       "name": "@xvx/render",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@axe-core/playwright": "4.14.1",
         "@xvx/core": "workspace:*",
@@ -72,7 +75,7 @@
     },
     "packages/spec": {
       "name": "@xvx/spec",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@stoplight/spectral-core": "1.24.1",
         "@stoplight/spectral-functions": "1.11.1",

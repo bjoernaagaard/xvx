@@ -1,6 +1,6 @@
 {
   "name": "xvx-lint",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Agent-first linter for data figures (Vega-Lite specs, HTML, tables, dashboards, and SVGs)",
   "keywords": [
     "accessibility",
@@ -30,10 +30,19 @@
   },
   "files": [
     "dist/index.js",
+    "dist/playwright.d.ts",
+    "dist/playwright.js",
     "README.md",
     "LICENSE"
   ],
   "type": "module",
+  "exports": {
+    "./playwright": {
+      "types": "./dist/playwright.d.ts",
+      "import": "./dist/playwright.js",
+      "default": "./dist/playwright.js"
+    }
+  },
   "scripts": {
     "test": "bun test --parallel=4 --isolate=modules"
   },
@@ -43,15 +52,18 @@
     "@stoplight/spectral-functions": "1.11.1",
     "@stoplight/spectral-parsers": "1.0.5",
     "@stoplight/spectral-ref-resolver": "1.0.5",
-    "axe-core": "4.14.1",
-    "playwright": "1.66.1"
+    "axe-core": "4.14.1"
   },
   "devDependencies": {
     "@effect/platform-bun": "catalog:",
     "@xvx/core": "workspace:*",
     "@xvx/render": "workspace:*",
     "@xvx/spec": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "playwright": "1.66.1"
+  },
+  "peerDependencies": {
+    "playwright": ">=1.60.0 <2.0.0"
   },
   "engines": {
     "bun": ">=1.5.0"
