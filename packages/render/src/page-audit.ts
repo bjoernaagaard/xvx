@@ -144,6 +144,7 @@ const toAxeDiagnostics = (axeResults: AxeResults, uri: string) => {
           (node) =>
             !(
               item.id === "color-contrast" &&
+              node.target.length <= 1 &&
               SVG_TEXT_TAG.test(node.html.trim())
             )
         )

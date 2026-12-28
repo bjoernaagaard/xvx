@@ -7,6 +7,7 @@ Layer 1 rendered HTML/SVG figure linter. May import `@xvx/core` only (never `@xv
 - `src/audit-roots.ts`: resolves audit root elements from an optional CSS `rootSelector`, failing with `RenderLintError` on empty, invalid, or unmatched selectors.
 - `src/browser.ts`: `ChromeBrowser` `Context.Service` launching sandboxed headless Chrome (`channel: "chrome"`, `chromiumSandbox: true`) with `Effect.acquireRelease` teardown.
 - `src/dom-collect.ts`: browser-executed collectors for label boxes, SVG text samples, HTML ancestor background layers, table cells, and overflow metrics inside audit roots.
+- `src/dom-scope.ts`: shared page-side traversal piercing nested open shadow roots and slots so collectors and underlay lookups stay aligned.
 - `src/figure-checks.ts`: browser-executed collector and `render/uninspectable-figure` (`cantTell`) check for `<canvas>`, SVG data-URI `<img>`, and path-outlined zero-`<text>` SVGs.
 - `src/inspect-dom.ts`: orchestrates Playwright `page.evaluate` calls across `dom-collect.ts`, `figure-checks.ts`, and `svg-underlay.ts`.
 - `src/svg-underlay.ts`: SVG geometry hit-testing (`SVGGeometryElement.isPointInFill`), clip-path resolution, and underlay paint classification.

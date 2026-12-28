@@ -38,7 +38,7 @@ flowchart TB
 | --- | --- | --- |
 | `@xvx/core` | `catalog`, `domain`, `schema`, `testing` | `.` (`src/index.ts`), `./testing` (`src/testing/effect-test.ts`) |
 | `@xvx/spec` | `compiled-marks.ts`, `dataset-lineage.ts`, `lint-spec.ts`, `ruleset.ts`, `spectral-functions.ts`, `vega-eval.ts`, `spec-error.ts` | `.` (`src/index.ts`) |
-| `@xvx/render` | `audit-roots.ts`, `browser.ts`, `dom-collect.ts`, `figure-checks.ts`, `inspect-dom.ts`, `lint-rendered.ts`, `page-audit.ts`, `render-checks.ts`, `render-error.ts`, `svg-underlay.ts` | `.` (`src/index.ts`) |
+| `@xvx/render` | `audit-roots.ts`, `browser.ts`, `dom-collect.ts`, `dom-scope.ts`, `figure-checks.ts`, `inspect-dom.ts`, `lint-rendered.ts`, `page-audit.ts`, `render-checks.ts`, `render-error.ts`, `svg-underlay.ts` | `.` (`src/index.ts`) |
 | `xvx-lint` | `cli` (`batch-failed-error.ts`, `input.ts`, `lint-failed-error.ts`, `main.ts`, `output.ts`, `usage-error.ts`), `testing`, `index.ts`, `playwright.ts` | `bin: xvx, xvx-lint` (`dist/index.js`), `./playwright` (`dist/playwright.js`, `dist/playwright.d.ts`) |
 
 ## Type checks and import bans
