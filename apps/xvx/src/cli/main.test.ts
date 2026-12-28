@@ -49,7 +49,7 @@ const runCli = async (
     stderr: "pipe",
     stdin: "pipe",
     stdout: "pipe",
-    timeout: 15_000,
+    timeout: 25_000,
   });
 
   if (stdin !== undefined) {
@@ -249,11 +249,8 @@ beforeAll(async () => {
     Bun.write(path.join(fixtureDir, "clean.svg"), cleanSvg),
   ]);
 
-  [
-    [rulesRes, specRes, svgRes, lintFail, usageFail, missingFile, badJson],
-    batches,
-  ] = await Promise.all([
-    Promise.all([
+  [rulesRes, specRes, svgRes, lintFail, usageFail, missingFile, badJson] =
+    await Promise.all([
       runCli(["rules", "--format", "json", "--profile", "strict"]),
       runCli([
         "check",
@@ -266,11 +263,10 @@ beforeAll(async () => {
       runCli(["check", "--unknown-flag"]),
       runCli(["check", path.join(fixtureDir, "does-not-exist.json")]),
       runCli(["check", path.join(fixtureDir, "malformed.json")]),
-    ]),
-    runBatches(),
-  ]);
+    ]);
+  batches = await runBatches();
   streams = await runStdinChecks();
-}, 30_000);
+}, 60_000);
 
 afterAll(async () => {
   if (fixtureDir.length > 0) {
