@@ -13,7 +13,32 @@ import { LintFailedError } from "./lint-failed-error.ts";
 import { printDiagnostics, printRules } from "./output.ts";
 
 const wrapSvgAsHtml = (svg: string) =>
-  `<!doctype html><html lang="en"><head><title>SVG Figure</title></head><body style="background:#ffffff;margin:0"><main>${svg}</main></body></html>`;
+  Effect.gen(function* prepareSvg() {
+    const hasSvg = yield* Effect.try({
+      catch: (cause) =>
+        new InputError({ cause, message: "Could not parse SVG input." }),
+      try: () => {
+        let found = false;
+        new HTMLRewriter()
+          .on("svg", {
+            element() {
+              found = true;
+            },
+          })
+          .transform(svg);
+
+        return found;
+      },
+    });
+
+    if (!hasSvg) {
+      return yield* new InputError({
+        message: "SVG input does not contain an <svg> element.",
+      });
+    }
+
+    return `<!doctype html><html lang="en"><head><title>SVG Figure</title></head><body style="background:#ffffff;margin:0"><main>${svg}</main></body></html>`;
+  });
 
 const checkSpec = (content: string, uri: string) =>
   Effect.gen(function* runSpec() {
@@ -82,10 +107,10 @@ const checkCommand = Command.make(
               return yield* checkSpec(content, input.uri);
             }
 
-            const render = yield* renderer;
-
             const html =
-              input.format === "svg" ? wrapSvgAsHtml(content) : content;
+              input.format === "svg" ? yield* wrapSvgAsHtml(content) : content;
+
+            const render = yield* renderer;
 
             return yield* render(html, input.uri);
           }).pipe(
