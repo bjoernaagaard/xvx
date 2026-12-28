@@ -227,7 +227,8 @@ const chokepointPlants: readonly PackagePlant[] = [
 `,
   },
   {
-    ...EXTERNAL,
+    code: "eslint(no-restricted-imports)",
+    expected: "'@effect/platform-bun'",
     file: "apps/xvx/src/playwright.ts",
     source: `export { BunRuntime } from "@effect/platform-bun";
 `,

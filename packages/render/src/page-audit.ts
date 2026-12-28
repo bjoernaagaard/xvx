@@ -57,11 +57,17 @@ const detachCallerAxe = () => {
   const value: unknown =
     descriptor?.configurable === false ? window.axe : undefined;
 
-  if (!Reflect.deleteProperty(window, "axe")) {
-    Reflect.set(window, "axe", undefined);
-  }
+  const deleted = Reflect.deleteProperty(window, "axe");
+  let isLocked = false;
 
-  const isLocked = Object.hasOwn(window, "axe") && window.axe !== undefined;
+  if (!deleted) {
+    const probe = {};
+    isLocked = !Reflect.set(window, "axe", probe) || window.axe !== probe;
+
+    if (!isLocked) {
+      Reflect.set(window, "axe", undefined);
+    }
+  }
 
   return { descriptor, isLocked, value };
 };
