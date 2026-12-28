@@ -6,8 +6,12 @@ import path from "node:path";
 import { decodeLenientResult } from "@xvx/core";
 import { Result, Schema } from "effect";
 
-import { cleanPackageSources, packagePlants } from "./package-plants.ts";
-import type { Plant } from "./package-plants.ts";
+import {
+  boundaryPlants,
+  cleanPackageSources,
+  packagePlants,
+} from "./package-plants.ts";
+import type { Plant, TsgoPlant } from "./package-plants.ts";
 
 const REPOSITORY = path.join(import.meta.dir, "../../../..");
 const HOOK_TIMEOUT_MS = 120_000;
@@ -56,7 +60,7 @@ const oxlintReportSchema = Schema.fromJsonString(
 
 type OxlintDiagnostic = (typeof oxlintReportSchema.Type)["diagnostics"][number];
 
-const tsgoPlants: readonly Plant[] = [
+const tsgoPlants: readonly TsgoPlant[] = [
   {
     expected: "effect(floatingEffect)",
     file: "packages/spec/src/plants/floating.ts",
@@ -127,27 +131,6 @@ export const program = Effect.gen(function* program() {
     source: `import { Schema } from "effect";
 
 export const countSchema = Schema.Struct({ count: Schema.Number });
-`,
-  },
-];
-
-const boundaryPlants: readonly Plant[] = [
-  {
-    expected: "error TS2307",
-    file: "packages/spec/src/plants/deep-import.ts",
-    source: `export { value } from "@xvx/core/src/index.ts";
-`,
-  },
-  {
-    expected: "error TS6059",
-    file: "packages/core/src/plants/upward.ts",
-    source: `export { value } from "../../../spec/src/index.ts";
-`,
-  },
-  {
-    expected: "error TS6059",
-    file: "packages/render/src/plants/same-layer.ts",
-    source: `export { value } from "../../../spec/src/index.ts";
 `,
   },
 ];
@@ -315,7 +298,7 @@ const createProject = async (sources: readonly Omit<Plant, "expected">[]) => {
   const project = await mkdtemp(path.join(tmpdir(), "xvx-toolchain-"));
   createdProjects.push(project);
 
-  const planted = new Set(sources.map(({ file }) => file));
+  const planted = Map.groupBy(sources, ({ file }) => file);
 
   const placeholders = WORKSPACES.flatMap((workspace) => {
     const file = `${workspace}/src/index.ts`;
@@ -324,11 +307,19 @@ const createProject = async (sources: readonly Omit<Plant, "expected">[]) => {
   });
 
   const installed = await readdir(path.join(REPOSITORY, "node_modules"));
+
   await cp(
     path.join(REPOSITORY, "node_modules/@xvx"),
     path.join(project, "node_modules/@xvx"),
     { recursive: true, verbatimSymlinks: true }
   );
+
+  if (!installed.includes("playwright")) {
+    await symlink(
+      path.join(REPOSITORY, "apps/xvx/node_modules/playwright"),
+      path.join(project, "node_modules/playwright")
+    );
+  }
 
   await Promise.all([
     ...installed.map(async (entry) => {
@@ -354,8 +345,11 @@ const createProject = async (sources: readonly Omit<Plant, "expected">[]) => {
         Bun.file(path.join(REPOSITORY, file))
       );
     }),
-    ...sources.map(async ({ file, source }) => {
-      await Bun.write(path.join(project, file), source);
+    ...Array.from(planted, async ([file, entries]) => {
+      await Bun.write(
+        path.join(project, file),
+        entries.map(({ source }) => source).join("\n")
+      );
     }),
   ]);
 
@@ -444,10 +438,10 @@ const diagnosticsFor = (
 describe("effect-tsgo", () => {
   test.each([...tsgoPlants, ...boundaryPlants])(
     "rejects $file",
-    ({ expected, file }) => {
+    ({ expected, file, severity = "error TS" }) => {
       const report = reportsOn(plantedTsgo, file);
 
-      expect(report).toContain("error TS");
+      expect(report).toContain(severity);
       expect(report).toContain(expected);
     }
   );
@@ -472,7 +466,7 @@ describe("bun lint", () => {
   });
 
   test.each(packagePlants)(
-    "keeps the packages apart in $file",
+    "rejects $file with $expected",
     ({ code, expected, file }) => {
       const matches = diagnosticsFor(packageLint.diagnostics, file, code);
 
@@ -488,7 +482,7 @@ describe("bun lint", () => {
   test("fails on planted files and passes clean code", () => {
     expect(plantedLint.exitCode).toBe(1);
     expect(packageLint.exitCode).toBe(1);
+    expect(cleanLint.diagnostics).toEqual([]);
     expect(cleanLint.exitCode).toBe(0);
-    expect(cleanLint.diagnostics).toHaveLength(0);
   });
 });

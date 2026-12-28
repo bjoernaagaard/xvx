@@ -31,6 +31,22 @@ describe("rule catalog and CSL-JSON bibliography", () => {
     }
   });
 
+  test("keeps uninspectable figures advisory in every profile", () => {
+    expect(getRuleMetadata("render/uninspectable-figure")).toMatchObject({
+      defaultSeverity: "note",
+      domain: "layout",
+      layer: "render",
+      profiles: [
+        "default",
+        "analytical",
+        "publication",
+        "accessibility",
+        "strict",
+      ],
+      strength: "advisory",
+    });
+  });
+
   test("filters contested and accessibility rules by profile", () => {
     const sample = [
       {

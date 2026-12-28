@@ -26,6 +26,7 @@
           "effect/FileSystem",
           "effect/PlatformError",
           "effect/process",
+          "effect/Stdio",
           "effect/Stream",
           "@effect/platform-bun"
         ],
