@@ -7,6 +7,7 @@ import {
   MAX_VALUES,
   MAX_WORK,
   checkFormat,
+  countSequence,
   stop,
 } from "./evaluation-limits.ts";
 
@@ -24,8 +25,10 @@ interface Parameters {
   readonly nice?: boolean | number;
   readonly padding?: number;
   readonly domainMax?: number;
+  readonly start?: number;
+  readonly stop?: number;
   readonly step?: number;
-  readonly count?: number;
+  readonly count?: number | string | { readonly interval: string };
   readonly cross?: boolean;
   readonly groupby?: readonly ((row: Schema.Json) => string | number)[];
 }
@@ -134,6 +137,19 @@ const crossWork = (pulse: Pulse, groupby?: Parameters["groupby"]) => {
   return product;
 };
 
+const checkTicks = ({ count }: Parameters) => {
+  if (
+    Predicate.isNumber(count) &&
+    (!Number.isFinite(count) || count > MAX_VALUES)
+  ) {
+    stop();
+  }
+
+  if (Predicate.isObject(count) && !Predicate.isString(count.interval)) {
+    stop();
+  }
+};
+
 /** Guards resolved transform inputs per View, including operators instantiated by nested facets.
  * Delegates parsing, signal resolution and every transform to Vega without modifying global registries.
  */
@@ -152,15 +168,19 @@ export const createOfflineView = (
   let rows = rowBudget;
   let products = MAX_WORK;
 
+  const chargeRows = (count: number) => {
+    rows -= count;
+
+    if (rows < 0) {
+      stop();
+    }
+  };
+
   class OfflineView extends View {
     parse(...args: unknown[]) {
       checkFormat(args[1]);
       const data = parse.apply(this, args);
-      rows -= Array.isArray(data) ? data.length : 1;
-
-      if (rows < 0) {
-        stop();
-      }
+      chargeRows(Array.isArray(data) ? data.length : 1);
 
       return data;
     }
@@ -172,6 +192,8 @@ export const createOfflineView = (
       if (
         type !== transforms["scale"] &&
         type !== transforms["bin"] &&
+        type !== transforms["sequence"] &&
+        type !== transforms["legendentries"] &&
         type !== transforms["axisticks"] &&
         type !== transforms["aggregate"] &&
         type !== transforms["cross"]
@@ -194,11 +216,14 @@ export const createOfflineView = (
         }
 
         if (
-          type === transforms["axisticks"] &&
-          Predicate.isNumber(params.count) &&
-          params.count > MAX_VALUES
+          type === transforms["axisticks"] ||
+          type === transforms["legendentries"]
         ) {
-          stop();
+          checkTicks(params);
+        }
+
+        if (type === transforms["sequence"]) {
+          chargeRows(countSequence(params));
         }
 
         if (type === transforms["cross"] || (params.cross ?? false)) {

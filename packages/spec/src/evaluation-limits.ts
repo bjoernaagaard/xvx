@@ -33,13 +33,15 @@ interface Sequence {
   readonly step?: unknown;
 }
 
-const countSequence = ({ start, stop: stopValue, step = 1 }: Sequence) => {
-  if (
-    !Predicate.isNumber(start) ||
-    !Predicate.isNumber(stopValue) ||
-    !Predicate.isNumber(step) ||
-    step === 0
-  ) {
+const finite = Schema.is(Schema.Finite);
+
+/** Checks literal and resolved sequence bounds before Vega generates tuples. */
+export const countSequence = ({
+  start,
+  stop: stopValue,
+  step = 1,
+}: Sequence) => {
+  if (!finite(start) || !finite(stopValue) || !finite(step) || step === 0) {
     return stop();
   }
 
@@ -230,30 +232,16 @@ const checkLoad = ({ format }: RuntimeParams, flow: Runtime) => {
 };
 
 /** Inspect each compiled scope before Vega turns format objects into operator references. */
-export const checkScope = (scope: Scope, raw: boolean) => {
+export const checkScope = (scope: Scope) => {
   for (const dataset of scope.data ?? []) {
     if ("format" in dataset) {
       checkFormat(dataset.format);
     }
   }
 
-  for (const axis of scope.axes ?? []) {
-    const count = axis.tickCount;
-
-    if (
-      Predicate.isObject(count) &&
-      "signal" in count &&
-      (raw ||
-        !Predicate.isString(count.signal) ||
-        !/^ceil\([\w]+\/\d+\)$/u.test(count.signal))
-    ) {
-      stop();
-    }
-  }
-
   for (const mark of scope.marks ?? []) {
     if (mark.type === "group") {
-      checkScope(mark, raw);
+      checkScope(mark);
     }
   }
 };
@@ -271,10 +259,9 @@ const configured = (params: RuntimeParams) =>
     ([key, value]) => key !== "pulse" && value !== undefined
   );
 
-const checkExpansion = (type: string, params: RuntimeParams, raw: boolean) => {
+const checkExpansion = (type: string, params: RuntimeParams) => {
   if (
     UNBOUNDED.has(type) ||
-    (raw && type === "axisticks" && isReference(params.count)) ||
     (type === "graticule" && configured(params)) ||
     (Predicate.isNumber(params.count) && params.count > MAX_VALUES)
   ) {
@@ -282,17 +269,16 @@ const checkExpansion = (type: string, params: RuntimeParams, raw: boolean) => {
   }
 };
 
-const checkOperator = (
-  op: Runtime["operators"][number],
-  raw: boolean,
-  flow: Runtime
-) => {
+const checkOperator = (op: Runtime["operators"][number], flow: Runtime) => {
   const params: RuntimeParams = op.params ?? {};
 
-  checkExpansion(op.type, params, raw);
+  checkExpansion(op.type, params);
 
-  if (op.type === "sequence") {
-    return countSequence(params);
+  if (
+    op.type === "sequence" &&
+    ![params.start, params.stop, params.step].some(isReference)
+  ) {
+    countSequence(params);
   }
 
   if (op.type === "bin") {
@@ -318,14 +304,12 @@ const checkOperator = (
   if (op.type === "load") {
     checkLoad(params, flow);
   }
-
-  return 0;
 };
 
 /** Rejects expansive operators before View construction. Synchronous transforms, regexes and
  * arbitrary combinations of operators still require OS isolation for hard CPU and memory limits.
  */
-export const checkRuntime = (runtime: Runtime, raw: boolean) => {
+export const checkRuntime = (runtime: Runtime) => {
   let budget = MAX_VALUES;
   const pending = [runtime];
 
@@ -343,7 +327,8 @@ export const checkRuntime = (runtime: Runtime, raw: boolean) => {
         pending.push(params.subflow.$subflow);
       }
 
-      budget -= 1 + checkOperator(op, raw, flow);
+      checkOperator(op, flow);
+      budget -= 1;
 
       if (budget < 0) {
         stop();

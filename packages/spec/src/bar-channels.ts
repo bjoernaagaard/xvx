@@ -44,12 +44,49 @@ export const scaleOrigin = ({
     : null;
 };
 
+const MAGNITUDE_SCALES = new Set(["linear", "pow", "sqrt", "symlog"]);
+
+const isMagnitude = (
+  ctx: InheritedContext,
+  scale: string | undefined
+): scale is string =>
+  scale !== undefined && MAGNITUDE_SCALES.has(ctx.scales.get(scale) ?? "");
+
+const plotEdge = (
+  anchor: EndpointObject,
+  origin: number | string | null | undefined
+) => {
+  if (origin === null || origin === undefined) {
+    return null;
+  }
+
+  const group = Predicate.isObject(anchor.field)
+    ? anchor.field["group"]
+    : anchor.group;
+
+  const edge = group ?? anchor.signal ?? anchor.value;
+
+  if (edge === origin) {
+    return true;
+  }
+
+  if (Predicate.isNumber(edge)) {
+    return edge === 0 || Predicate.isNumber(origin) ? false : null;
+  }
+
+  if (edge === "width" || edge === "height") {
+    return origin === 0 ? false : null;
+  }
+
+  return false;
+};
+
 const baseline = (
   anchor: EndpointObject,
-  origin: number | string | null | undefined,
-  raw: boolean
+  ctx: InheritedContext,
+  scale: string
 ) => {
-  if (!raw) {
+  if (!ctx.raw) {
     return (
       anchor.signal !== undefined ||
       anchor.value !== undefined ||
@@ -58,20 +95,10 @@ const baseline = (
   }
 
   if (anchor.scale !== undefined) {
-    return anchor.value === 0;
+    return anchor.value === 0 ? true : null;
   }
 
-  if (origin === null || origin === undefined) {
-    return false;
-  }
-
-  const group = Predicate.isObject(anchor.field)
-    ? anchor.field["group"]
-    : anchor.group;
-
-  return (
-    group === origin || anchor.value === origin || anchor.signal === origin
-  );
+  return plotEdge(anchor, ctx.origins.get(scale));
 };
 
 interface VisitableExpression {
@@ -104,27 +131,27 @@ const dynamic = (rule: ProductionRule | undefined) =>
     );
   });
 
-const possibleMeasure = (rule: ProductionRule | undefined) =>
-  dynamic(rule) ||
+const scaledField = (rule: ProductionRule | undefined, ctx: InheritedContext) =>
   toRuleArray(rule).some(
-    (entry) => entry.field !== undefined && entry.scale !== undefined
+    (entry) => entry.field !== undefined && isMagnitude(ctx, entry.scale)
   );
 
 const ambiguous = (
   first: ProductionRule | undefined,
   second: ProductionRule | undefined,
-  length: ProductionRule | undefined
+  length: ProductionRule | undefined,
+  ctx: InheritedContext
 ) => {
-  if (first && second) {
-    return possibleMeasure(first) || possibleMeasure(second);
-  }
-
-  if ([first, second, length].some(dynamic)) {
+  if ([first, second].some(dynamic)) {
     return true;
   }
 
+  if (first && second) {
+    return scaledField(first, ctx) || scaledField(second, ctx);
+  }
+
   return (
-    possibleMeasure(first) &&
+    scaledField(first, ctx) &&
     toRuleArray(length).some((entry) => entry.signal !== undefined)
   );
 };
@@ -145,7 +172,7 @@ export const barScale = (
     !Schema.is(endpointObjectSchema)(first) ||
     !Schema.is(endpointObjectSchema)(second)
   ) {
-    return ctx.raw && ambiguous(first, second, length) ? null : false;
+    return ctx.raw && ambiguous(first, second, length, ctx) ? null : false;
   }
 
   if (ctx.raw && [first, second].some(dynamic)) {
@@ -160,7 +187,7 @@ export const barScale = (
 
   if (
     !Predicate.isString(field) ||
-    scale === undefined ||
+    !isMagnitude(ctx, scale) ||
     (anchor.scale !== undefined && anchor.scale !== scale)
   ) {
     return false;
@@ -178,5 +205,7 @@ export const barScale = (
       : false;
   }
 
-  return baseline(anchor, ctx.origins.get(scale), ctx.raw) ? scale : false;
+  const match = baseline(anchor, ctx, scale);
+
+  return match === true ? scale : match;
 };
