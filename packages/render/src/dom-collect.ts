@@ -1,5 +1,7 @@
 import type { LabelBox } from "@xvx/core";
 
+import type { AuditScope, TextLookup } from "./dom-scope.ts";
+
 export interface RotatedLabelBox extends LabelBox {
   readonly angleDeg: number;
   readonly corners?: readonly (readonly [number, number])[];
@@ -18,18 +20,6 @@ export interface OverflowMetrics {
   readonly selector: string;
 }
 
-declare global {
-  interface Window {
-    readonly axe?: {
-      readonly setup?: (node?: Document | Element) => void;
-      readonly teardown?: () => void;
-      readonly utils?: {
-        readonly getSelector?: (node: Element) => string;
-      };
-    };
-  }
-}
-
 interface RawLabelBox extends RotatedLabelBox {
   readonly paint: {
     readonly fill: string;
@@ -41,12 +31,11 @@ interface RawLabelBox extends RotatedLabelBox {
 }
 
 /** Browser-executed extractor for label boxes contained by the audit roots. */
-export const collectLabelBoxes = (roots: readonly Element[]) => {
+export const collectLabelBoxes = (scope: AuditScope) => {
   const NON_RENDERED_CONTAINERS =
     "defs, clipPath, mask, marker, pattern, symbol";
 
   const MIN_ROTATED_DEG = 5;
-  const getSelector = window.axe?.utils?.getSelector;
   const boxes: RawLabelBox[] = [];
 
   const readRotatedCorners = (
@@ -81,14 +70,12 @@ export const collectLabelBoxes = (roots: readonly Element[]) => {
     );
   };
 
-  for (const element of document.querySelectorAll(
-    "svg text, th, caption, figcaption"
-  )) {
+  for (const element of scope.queryAll("svg text, th, caption, figcaption")) {
     const text = (element.textContent ?? "").trim();
 
     if (
       text.length === 0 ||
-      !roots.some((root) => root.contains(element)) ||
+      !scope.isInRoots(element) ||
       element.closest(NON_RENDERED_CONTAINERS) !== null ||
       !element.checkVisibility({
         opacityProperty: true,
@@ -120,10 +107,7 @@ export const collectLabelBoxes = (roots: readonly Element[]) => {
       };
     }
 
-    const id =
-      getSelector === undefined
-        ? element.tagName.toLowerCase()
-        : getSelector(element);
+    const id = scope.selectorOf(element);
 
     const ctm =
       element instanceof SVGGraphicsElement ? element.getScreenCTM() : null;
@@ -184,16 +168,14 @@ interface RawSvgText {
 }
 
 /** Browser-executed extractor for SVG text inside the audit roots; `textIndex` is document-wide so later evaluators resolve the same element. */
-export const collectRawSvgTexts = (roots: readonly Element[]) => {
+export const collectRawSvgTexts = (scope: AuditScope) => {
   const NON_RENDERED_CONTAINERS =
     "defs, clipPath, mask, marker, pattern, symbol";
 
-  const getSelector = window.axe?.utils?.getSelector;
   const samples: RawSvgText[] = [];
-  const allSvgs = [...document.querySelectorAll("svg")];
 
-  const elements = [...document.querySelectorAll("svg text").entries()].filter(
-    ([, element]) => roots.some((root) => root.contains(element))
+  const elements = [...scope.svgTexts.entries()].filter(([, element]) =>
+    scope.isInRoots(element)
   );
 
   for (const [index, element] of elements) {
@@ -226,16 +208,13 @@ export const collectRawSvgTexts = (roots: readonly Element[]) => {
       : 1;
 
     let foregroundOpacity = fillOpacity;
-    let ancestor: Element | null = element;
 
-    while (ancestor !== null) {
+    for (const ancestor of scope.ancestorsOf(element)) {
       const ancestorOpacity = Number(getComputedStyle(ancestor).opacity);
 
       if (Number.isFinite(ancestorOpacity)) {
         foregroundOpacity *= ancestorOpacity;
       }
-
-      ancestor = ancestor.parentElement;
     }
 
     const fontSize = Number(style.fontSize.replace("px", ""));
@@ -251,11 +230,9 @@ export const collectRawSvgTexts = (roots: readonly Element[]) => {
         : Math.abs((Math.atan2(ctm.b, ctm.a) * 180) / Math.PI) % 180;
 
     const ownerSvg = element.closest("svg");
-    const svgIndex = ownerSvg === null ? -1 : allSvgs.indexOf(ownerSvg);
+    const svgIndex = ownerSvg === null ? -1 : scope.svgs.indexOf(ownerSvg);
 
-    const id = getSelector
-      ? getSelector(element)
-      : element.tagName.toLowerCase();
+    const id = scope.selectorOf(element);
 
     samples.push({
       angleDeg,
@@ -281,20 +258,17 @@ export const collectRawSvgTexts = (roots: readonly Element[]) => {
 };
 
 /** Browser-executed evaluator that walks each SVG text sample up to the document root for background layers. */
-export const collectHtmlAncestorLayers = (indices: readonly number[]) => {
-  const allTexts = [...document.querySelectorAll("svg text")];
-
-  return indices.map((textIndex) => {
-    const element = allTexts[textIndex] ?? null;
+export const collectHtmlAncestorLayers = ({ indices, scope }: TextLookup) =>
+  indices.map((textIndex) => {
+    const element = scope.svgTexts[textIndex] ?? null;
 
     if (element === null) {
       return null;
     }
 
     const htmlLayers: string[] = [];
-    let ancestor: Element | null = element;
 
-    while (ancestor !== null) {
+    for (const ancestor of scope.ancestorsOf(element)) {
       const style = getComputedStyle(ancestor);
 
       if (style.backgroundImage !== "none") {
@@ -306,22 +280,18 @@ export const collectHtmlAncestorLayers = (indices: readonly number[]) => {
       if (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") {
         htmlLayers.unshift(bg);
       }
-
-      ancestor = ancestor.parentElement;
     }
 
     return htmlLayers;
   });
-};
 
 /** Browser-executed extractor for visible table cells contained by the audit roots. */
-export const collectTableCells = (roots: readonly Element[]) => {
-  const getSelector = window.axe?.utils?.getSelector;
+export const collectTableCells = (scope: AuditScope) => {
   const cells: TableCellSample[] = [];
 
-  for (const element of document.querySelectorAll("table td")) {
+  for (const element of scope.queryAll("table td")) {
     if (
-      !roots.some((root) => root.contains(element)) ||
+      !scope.isInRoots(element) ||
       !element.checkVisibility({
         opacityProperty: true,
         visibilityProperty: true,
@@ -332,10 +302,7 @@ export const collectTableCells = (roots: readonly Element[]) => {
 
     const style = getComputedStyle(element);
 
-    const selector =
-      getSelector === undefined
-        ? element.tagName.toLowerCase()
-        : getSelector(element);
+    const selector = scope.selectorOf(element);
 
     cells.push({
       fontVariantNumeric: style.fontVariantNumeric,
@@ -349,13 +316,12 @@ export const collectTableCells = (roots: readonly Element[]) => {
 };
 
 /** Browser-executed extractor for the horizontal extent of each audit root. */
-export const collectOverflow = (roots: readonly Element[]) =>
-  roots.map(
+export const collectOverflow = (scope: AuditScope) =>
+  scope.roots.map(
     (root) =>
       ({
         clientWidth: root.clientWidth,
         scrollWidth: root.scrollWidth,
-        selector:
-          window.axe?.utils?.getSelector?.(root) ?? root.tagName.toLowerCase(),
+        selector: scope.selectorOf(root),
       }) satisfies OverflowMetrics
   );
