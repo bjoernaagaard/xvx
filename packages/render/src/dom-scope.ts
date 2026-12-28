@@ -1,3 +1,5 @@
+import type axe from "axe-core";
+
 /** Page-side view of the audited DOM that treats open shadow roots as part of the document. */
 export interface AuditScope {
   /** Returns the element followed by its rendered ancestors, crossing slots and shadow hosts. */
@@ -21,6 +23,7 @@ export interface TextLookup {
 declare global {
   interface Window {
     readonly axe?: {
+      readonly run?: typeof axe.run;
       readonly setup?: (node?: Document | Element) => void;
       readonly teardown?: () => void;
       readonly utils?: {

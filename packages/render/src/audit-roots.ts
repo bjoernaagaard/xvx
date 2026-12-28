@@ -1,4 +1,4 @@
-import type { Page } from "playwright";
+import type { Frame } from "playwright";
 
 import { RenderLintError } from "./render-error.ts";
 
@@ -14,8 +14,11 @@ const queryRoots = (selector: string | undefined) => {
   }
 };
 
-/** Resolves the audited elements in the page: the document element, or every match of `rootSelector`. Rejects with `RenderLintError` when the selector is empty, invalid, or unmatched. */
-export const resolveAuditRoots = async (page: Page, rootSelector?: string) => {
+/** Resolves the audited elements in the frame: the document element, or every match of `rootSelector`. Rejects with `RenderLintError` when the selector is empty, invalid, or unmatched. */
+export const resolveAuditRoots = async (
+  frame: Frame,
+  rootSelector?: string
+) => {
   if (rootSelector?.trim() === "") {
     throw new RenderLintError({
       cause: "rootSelector must not be empty",
@@ -23,7 +26,7 @@ export const resolveAuditRoots = async (page: Page, rootSelector?: string) => {
     });
   }
 
-  const matches = await page.evaluateHandle(queryRoots, rootSelector);
+  const matches = await frame.evaluateHandle(queryRoots, rootSelector);
   const count = await matches.evaluate((roots) => roots?.length ?? null);
 
   if (count === null || count === 0) {
