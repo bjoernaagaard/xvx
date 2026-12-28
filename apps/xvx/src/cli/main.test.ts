@@ -163,6 +163,18 @@ const runBatches = async () => {
 };
 
 const runStdinChecks = async () => {
+  const emptyFile = path.join(fixtureDir, "empty.svg");
+  await Bun.write(emptyFile, "");
+
+  const invalidSvgs = await Promise.all([
+    checkJson(emptyFile),
+    checkStdin("svg", ""),
+    checkStdin("svg", "  \n\t "),
+    checkStdin("svg", "not svg"),
+    checkStdin("svg", "<html><body>hi</body></html>"),
+    checkStdin("svg", '<!-- <svg/> --><div title="<svg>"></div><svgx/>'),
+  ]);
+
   const usage = await Promise.all([
     checkJson("not-read.png", "-"),
     checkJson("-", "-", "--input-format", "svg"),
@@ -197,7 +209,7 @@ const runStdinChecks = async () => {
 
   const validSvg = await checkStdin(
     "svg",
-    cleanSvg,
+    `<?xml version="1.0"?><!DOCTYPE svg><!-- chart -->${cleanSvg}`,
     "--stdin-filename",
     "custom.svg"
   );
@@ -213,6 +225,7 @@ const runStdinChecks = async () => {
     html,
     incomplete,
     invalid,
+    invalidSvgs,
     namedSpec,
     oversized,
     spec,
@@ -410,7 +423,18 @@ describe("xvx check batches", () => {
 });
 
 describe("xvx check standard input", () => {
-  test("accepts exactly 16 MiB of JSON and clean rendered inputs", () => {
+  test("rejects files and stdin without an SVG element before Chrome launches", () => {
+    for (const run of streams.invalidSvgs) {
+      expect(run.exitCode).toBe(3);
+      expect(run.stdout).toBe("");
+      expect(run.stderr).toContain(
+        "SVG input does not contain an <svg> element."
+      );
+      expect(run.stderr).not.toContain("<launching>");
+    }
+  });
+
+  test("accepts exactly 16 MiB of JSON, clean HTML and SVG with an XML prolog", () => {
     for (const run of [
       streams.validSpec,
       streams.validSvg,
