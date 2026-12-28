@@ -48,8 +48,8 @@ const runCli = async (
     env: { ...process.env, DEBUG: "pw:browser" },
     stderr: "pipe",
     stdin: "pipe",
-    timeout: 15_000,
     stdout: "pipe",
+    timeout: 15_000,
   });
 
   if (stdin !== undefined) {
@@ -252,7 +252,6 @@ beforeAll(async () => {
   [
     [rulesRes, specRes, svgRes, lintFail, usageFail, missingFile, badJson],
     batches,
-    streams,
   ] = await Promise.all([
     Promise.all([
       runCli(["rules", "--format", "json", "--profile", "strict"]),
@@ -269,8 +268,8 @@ beforeAll(async () => {
       runCli(["check", path.join(fixtureDir, "malformed.json")]),
     ]),
     runBatches(),
-    runStdinChecks(),
   ]);
+  streams = await runStdinChecks();
 }, 30_000);
 
 afterAll(async () => {

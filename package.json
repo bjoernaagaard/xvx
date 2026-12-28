@@ -37,7 +37,7 @@
     "verify:effect-tsgo": "bunx --bun effect-tsgo tsc -b --force",
     "verify:fmt": "bun fmt --check",
     "verify:lint": "bun lint --deny-warnings",
-    "verify:test": "bun test --parallel=8 --isolate=modules --timeout=30000"
+    "verify:test": "bun test --parallel=4 --isolate=modules --timeout=30000"
   },
   "devDependencies": {
     "@effect/platform-bun": "catalog:",
