@@ -27,7 +27,7 @@ repos:
 
       - id: require-gap-upstream-source
         name: require a URL or org/repo#123 in Gap and Upstream comments
-        entry: '[/*]\s*(Gap|Upstream):(?![^\n]*(https?://[A-Za-z0-9.-]+\.[A-Za-z]{2,}/\S+|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+))'
+        entry: '[/*]\s*(Gap|Upstream):(?![^\n]*(https?://[A-Za-z0-9.-]+\.[A-Za-z]{2,}/[A-Za-z0-9_~@#%+-]\S*|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+))'
         language: pygrep
         files: ^(apps|packages)/.*\.ts$
 

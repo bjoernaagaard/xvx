@@ -9,7 +9,7 @@ import { scaleOrigin } from "./bar-channels.ts";
 import { collectCompiledTargets } from "./compiled-marks.ts";
 import type { CompiledTargets, RealizedPieMark } from "./compiled-marks.ts";
 import {
-  collectScaleDatasets,
+  collectBlockedScales,
   dataSetSchema,
   extendDatasetLineage,
 } from "./dataset-lineage.ts";
@@ -233,7 +233,11 @@ export const runVega = (compiled: Spec, raw: boolean) =>
       );
 
       const rootLineage = extendDatasetLineage(parsedRootData);
-      const rootScaleDatasets = collectScaleDatasets(compiled.scales);
+
+      const rootBlockedScales = collectBlockedScales(
+        compiled.scales,
+        rootLineage.blockedDatasets
+      );
 
       const targets: CompiledTargets = {
         pieMarks: [],
@@ -261,7 +265,7 @@ export const runVega = (compiled: Spec, raw: boolean) =>
               scaleOrigin(scale),
             ])
           ),
-          scaleDatasets: rootScaleDatasets,
+          blockedScales: rootBlockedScales,
           scales: rootScales,
         },
         targets

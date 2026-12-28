@@ -4,7 +4,7 @@ import type { Scene } from "vega";
 
 import { barScale, scaleOrigin } from "./bar-channels.ts";
 import {
-  collectScaleDatasets,
+  collectBlockedScales,
   dataSetSchema,
   extendDatasetLineage,
   scaleTypeSchema,
@@ -92,7 +92,7 @@ export interface InheritedContext {
   readonly defaultProjection: string | null;
   readonly projections: ReadonlyMap<string, string | null>;
   readonly origins: ReadonlyMap<string, number | string | null>;
-  readonly scaleDatasets: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly blockedScales: ReadonlySet<string>;
   readonly scales: ReadonlyMap<string, string>;
 }
 
@@ -117,28 +117,10 @@ const isScaleBlocked = (
   scaleName: string,
   markDataName: string | undefined,
   ctx: InheritedContext
-) => {
-  if (
-    markDataName !== undefined &&
-    ctx.lineage.blockedDatasets.has(markDataName)
-  ) {
-    return true;
-  }
-
-  const scaleData = ctx.scaleDatasets.get(scaleName);
-
-  if (scaleData === undefined) {
-    return false;
-  }
-
-  for (const name of scaleData) {
-    if (ctx.lineage.blockedDatasets.has(name)) {
-      return true;
-    }
-  }
-
-  return false;
-};
+) =>
+  (markDataName !== undefined &&
+    ctx.lineage.blockedDatasets.has(markDataName)) ||
+  ctx.blockedScales.has(scaleName);
 
 const inspectBarMark = (
   decoded: CompiledMark,
@@ -309,6 +291,29 @@ const inspectVerticalTimeMark = (
   }
 };
 
+const FULL_CIRCLE = 2 * Math.PI - 0.01;
+
+const isPartialCirclePanel = (scene: Scene) => {
+  if (scene.items.length === 0) {
+    return false;
+  }
+
+  let sweep = 0;
+
+  for (const item of scene.items) {
+    const start: unknown = "startAngle" in item ? item.startAngle : undefined;
+    const end: unknown = "endAngle" in item ? item.endAngle : undefined;
+
+    if (!Predicate.isNumber(start) || !Predicate.isNumber(end)) {
+      return false;
+    }
+
+    sweep += Math.abs(end - start);
+  }
+
+  return sweep > 0 && sweep < FULL_CIRCLE;
+};
+
 const inspectArc = (
   mark: CompiledMark,
   update: typeof channelsSchema.Type,
@@ -328,30 +333,34 @@ const inspectArc = (
       ))
   ) {
     const blocked =
-      ctx.lineage.blockedDatasets.has(mark.from.data) ||
-      (ctx.blockedGroup && ctx.scenes.length === 0);
+      ctx.lineage.blockedDatasets.has(mark.from.data) || ctx.blockedGroup;
 
     if (!blocked && ctx.scenes.length === 0) {
       return;
     }
 
-    const split =
-      ctx.scenes.length > 1 && ctx.lineage.splitPies.has(mark.from.data);
+    const definedScenes = blocked
+      ? []
+      : ctx.scenes.filter((scene): scene is Scene => scene !== undefined);
 
-    const counts =
-      blocked || split
-        ? []
-        : ctx.scenes
-            .map((scene) => scene?.items.length)
-            .filter(Predicate.isNumber);
+    const counts = definedScenes.map((scene) => scene.items.length);
+
+    const failingPanelCount = counts.filter(
+      (count) => count > MAX_PIE_SLICES
+    ).length;
+
+    const split =
+      !blocked &&
+      failingPanelCount === 0 &&
+      definedScenes.length > 1 &&
+      definedScenes.filter(isPartialCirclePanel).length > 1;
 
     targets.pieMarks.push({
       blocked,
-      unresolved: blocked || split || counts.length < ctx.scenes.length,
-      sliceCount: extent(counts)[1] ?? null,
+      unresolved: blocked || split || definedScenes.length < ctx.scenes.length,
+      sliceCount: split ? null : (extent(counts)[1] ?? null),
       panelCount: ctx.scenes.length,
-      failingPanelCount: counts.filter((count) => count > MAX_PIE_SLICES)
-        .length,
+      failingPanelCount: split ? 0 : failingPanelCount,
     });
   }
 };
@@ -445,17 +454,18 @@ export const collectCompiledTargets = (
       origins.set(scale.name, scaleOrigin(scale));
     }
 
-    const scaleDatasets = collectScaleDatasets(
-      rawMark.scales,
-      inherited.scaleDatasets
-    );
-
     const projections = groupProjections(rawMark, inherited);
 
     const lineage = extendDatasetLineage(
       rawMark.data,
       inherited.lineage,
       rawMark.from?.facet
+    );
+
+    const blockedScales = collectBlockedScales(
+      rawMark.scales,
+      lineage.blockedDatasets,
+      inherited.blockedScales
     );
 
     const ctx: InheritedContext = {
@@ -471,7 +481,7 @@ export const collectCompiledTargets = (
       lineage,
       projections,
       origins,
-      scaleDatasets,
+      blockedScales,
       scales,
     };
 

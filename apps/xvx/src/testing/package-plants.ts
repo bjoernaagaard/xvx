@@ -332,9 +332,10 @@ const syntaxPlants: readonly PackagePlant[] = [
   })),
   ...[
     ["member", "const decoder = new globalThis.TextDecoder()"],
-    ["alias", "const Decoder = globalThis.TextDecoder"],
+    ["alias", "const Decoder = TextDecoder"],
     ["computed", 'const decoder = new globalThis["TextDecoder"]()'],
     ["destructured", "const { TextDecoder: Decoder } = globalThis"],
+    ["destructured-string", 'const { "TextDecoder": Decoder } = globalThis'],
   ].map(([name = "", declaration = ""]) => ({
     ...TEXT_DECODER,
     file: `apps/xvx/src/plants/text-decoder-${name}.ts`,

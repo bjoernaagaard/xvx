@@ -208,4 +208,152 @@ describe("pie panels", () => {
       );
     })
   );
+
+  effectTest(
+    "preserves inherited blocked scale lineage when a child group shadows a dataset name",
+    Effect.gen(function* shadowedScale() {
+      const results = yield* raw({
+        data: [remote, { name: "k", values: [{ v: 30 }, { v: 50 }] }],
+        scales: [
+          {
+            name: "q",
+            type: "linear",
+            zero: false,
+            domain: {
+              fields: [
+                { data: "t", field: "v" },
+                { data: "k", field: "v" },
+              ],
+            },
+            range: "height",
+          },
+        ],
+        marks: [
+          {
+            type: "group",
+            data: [{ name: "t", values: [{ v: 40 }] }],
+            marks: [
+              {
+                type: "rect",
+                from: { data: "t" },
+                encode: {
+                  enter: {
+                    y: { scale: "q", field: "v" },
+                    y2: { scale: "q", value: 0 },
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      });
+
+      const baseline = results.filter(
+        (d) => d.ruleId === "chart/bar-zero-baseline"
+      );
+
+      expect(baseline).toMatchObject([
+        { ruleId: "chart/bar-zero-baseline", outcome: "cantTell" },
+      ]);
+    })
+  );
+
+  effectTest(
+    "reports partially blocked parent groups, catches explicit/stack/filtered split pies, and counts nested independent pies",
+    Effect.gen(function* partialAndSplitVariants() {
+      const partialParent = yield* raw({
+        data: [
+          remote,
+          { name: "ok", values: [{ g: "a" }] },
+          { name: "combined", source: ["t", "ok"] },
+        ],
+        marks: [
+          {
+            type: "group",
+            from: { data: "combined" },
+            data: [
+              {
+                name: "local",
+                values: [
+                  { c: 0, v: 1 },
+                  { c: 1, v: 1 },
+                ],
+                transform: [{ type: "pie", field: "v" }],
+              },
+            ],
+            marks: [{ ...arc, from: { data: "local" } }],
+          },
+        ],
+      });
+
+      expect(partialParent.filter((d) => d.ruleId === ruleId)).toMatchObject([
+        unknown,
+      ]);
+
+      const explicitAngles = yield* raw({
+        data: [
+          {
+            name: "t",
+            values: Array.from({ length: 8 }, (_, c) => ({
+              c,
+              startAngle: (c * Math.PI) / 4,
+              endAngle: ((c + 1) * Math.PI) / 4,
+            })),
+          },
+        ],
+        marks: [
+          {
+            type: "group",
+            from: { facet },
+            marks: [{ ...arc, from: { data: "f" } }],
+          },
+        ],
+      });
+
+      expect(explicitAngles).toMatchObject([unknown]);
+
+      const filteredGroups = yield* raw({
+        data: [{ ...pie, values: [...rows, { c: 7, v: 1 }] }],
+        marks: [
+          {
+            type: "group",
+            from: { data: "t" },
+            data: [
+              {
+                name: "one",
+                source: "t",
+                transform: [{ type: "filter", expr: "datum.c === parent.c" }],
+              },
+            ],
+            marks: [{ ...arc, from: { data: "one" } }],
+          },
+        ],
+      });
+
+      expect(filteredGroups).toMatchObject([unknown]);
+
+      const nestedIndependent = yield* raw({
+        data: [{ name: "outer", values: [{ g: 0 }, { g: 1 }] }],
+        marks: [
+          {
+            type: "group",
+            from: { data: "outer" },
+            data: [{ ...pie, name: "local" }],
+            marks: [
+              {
+                type: "group",
+                from: { facet: { data: "local", name: "f", groupby: "v" } },
+                marks: [{ ...arc, from: { data: "f" } }],
+              },
+            ],
+          },
+        ],
+      });
+
+      expect(nestedIndependent).toMatchObject([failed]);
+      expect(nestedIndependent[0]?.message).toContain(
+        "2 of 2 panels (maximum 7 slices)"
+      );
+    })
+  );
 });

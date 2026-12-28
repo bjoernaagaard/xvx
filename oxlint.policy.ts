@@ -318,7 +318,7 @@ const restrictSyntax = ({ prototypeAccess = false }: SyntaxExemptions) => ({
     {
       message: MESSAGES.textDecoder,
       selector:
-        ":matches(NewExpression[callee.name='TextDecoder'], MemberExpression[property.name='TextDecoder'], MemberExpression[property.value='TextDecoder'], ObjectPattern > Property[key.name='TextDecoder'])",
+        ":matches(Identifier[name='TextDecoder'], MemberExpression[property.value='TextDecoder'], ObjectPattern > Property[key.value='TextDecoder'])",
     },
     ...(prototypeAccess
       ? []
