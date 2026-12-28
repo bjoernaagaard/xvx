@@ -27,6 +27,11 @@ jobs:
         with:
           bun-version: "1.5.0"
 
+      - name: Setup Node.js 24 (xvx-lint/playwright consumer smoke test)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
@@ -46,4 +51,53 @@ jobs:
           printf '<svg width="200" height="80" role="img" aria-label="Clean chart"><text x="10" y="30" fill="#111111" font-size="14">Jan</text></svg>\n' > "$tmp/clean.svg"
           bun apps/xvx/dist/index.js check --format sarif "$tmp/clean.vl.json"
           bun apps/xvx/dist/index.js check --format json "$tmp/clean.svg"
+          rm -rf "$tmp"
+
+      - name: Smoke-test packed xvx-lint/playwright on Node.js 24
+        run: |
+          test -s apps/xvx/dist/playwright.js
+          test -s apps/xvx/dist/playwright.d.ts
+          if grep -qE '\bBun\b|bun:|@effect/platform-bun' apps/xvx/dist/playwright.js; then
+            echo "dist/playwright.js references a Bun-only API" >&2
+            exit 1
+          fi
+          if grep -nE '@xvx/|(from|import\() *"\.' apps/xvx/dist/playwright.d.ts; then
+            echo "dist/playwright.d.ts references unpublished declarations" >&2
+            exit 1
+          fi
+          tmp=$(mktemp -d)
+          bun pm pack --cwd apps/xvx --destination "$tmp"
+          mkdir "$tmp/consumer"
+          cd "$tmp/consumer"
+          npm init --yes >/dev/null
+          npm install --no-audit --no-fund "$tmp"/xvx-lint-*.tgz
+          node --input-type=commonjs --eval 'require("node:assert/strict").equal(typeof require("xvx-lint/playwright").checkPage, "function")'
+          node --input-type=module <<'EOF'
+          import assert from "node:assert/strict";
+          import { chromium } from "playwright";
+          import { checkFigure, checkPage } from "xvx-lint/playwright";
+
+          const figure = (id, fill) =>
+            `<section id="${id}"><svg role="img" aria-label="${id}" width="200" height="40"><text x="10" y="20" fill="${fill}" font-size="14">Jan</text></svg></section>`;
+          const browser = await chromium.launch({ channel: "chrome", chromiumSandbox: true });
+
+          try {
+            const context = await browser.newContext({ offline: true });
+            const page = await context.newPage();
+            await page.setContent(
+              `<!doctype html><html lang="en"><head><title>Smoke</title></head><body style="background:#ffffff"><main><h1>Smoke</h1>${figure("clean", "#111111")}${figure("pale", "#eeeeee")}</main></body></html>`
+            );
+            const contrast = [["perception/svg-text-contrast", "error", "failed"]];
+            const summarize = (diagnostics) =>
+              diagnostics.map(({ outcome, ruleId, severity }) => [ruleId, severity, outcome]);
+
+            assert.deepEqual(await checkFigure(page, "#clean"), []);
+            assert.deepEqual(await checkPage(page, { rootSelector: "#clean" }), []);
+            assert.deepEqual(summarize(await checkFigure(page, "#pale")), contrast);
+            assert.deepEqual(summarize(await checkPage(page)), contrast);
+            await assert.rejects(checkFigure(page, "#missing"), { _tag: "RenderLintError" });
+          } finally {
+            await browser.close();
+          }
+          EOF
           rm -rf "$tmp"

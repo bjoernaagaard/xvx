@@ -31,7 +31,7 @@
     "fix": "bun fmt && bun lint --fix",
     "typecheck": "bun run --parallel verify:check verify:effect-tsgo",
     "verify": "bun run verify:checks && bun run verify:test",
-    "verify:build": "bun build apps/xvx/src/index.ts --target=bun --minify --define import.meta.env=process.env --external playwright --external @axe-core/playwright --external axe-core --external @stoplight/spectral-core --external @stoplight/spectral-functions --external @stoplight/spectral-parsers --external @stoplight/spectral-ref-resolver --outdir=apps/xvx/dist",
+    "verify:build": "bun build apps/xvx/src/index.ts --target=bun --minify --define import.meta.env=process.env --external playwright --external @axe-core/playwright --external axe-core --external @stoplight/spectral-core --external @stoplight/spectral-functions --external @stoplight/spectral-parsers --external @stoplight/spectral-ref-resolver --outdir=apps/xvx/dist && bun build apps/xvx/src/playwright.ts --target=node --format=esm --external playwright --external @axe-core/playwright --external axe-core --minify --outdir=apps/xvx/dist --dts",
     "verify:check": "bun check -b",
     "verify:checks": "bun run --parallel verify:fmt verify:lint verify:check verify:effect-tsgo verify:build",
     "verify:effect-tsgo": "bunx --bun effect-tsgo tsc -b --force",
