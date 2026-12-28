@@ -1,4 +1,12 @@
-import { Console, Data, Effect, Option, Runtime, Stream } from "effect";
+import {
+  Channel,
+  Console,
+  Data,
+  Effect,
+  Option,
+  Runtime,
+  Stream,
+} from "effect";
 import { FileSystem } from "effect/FileSystem";
 import { Stdio } from "effect/Stdio";
 
@@ -94,37 +102,18 @@ const readBounded = (
   name: string,
   readError: (cause: unknown) => InputError
 ) =>
-  Effect.gen(function* readBoundedText() {
-    const decoder = new TextDecoder("utf-8", { fatal: true });
-    const parts: string[] = [];
-    let size = 0;
-    yield* source.pipe(
-      Stream.mapError((error) => readError(error.cause ?? error)),
-      Stream.runForEach((chunk) => {
-        size += chunk.byteLength;
-
-        if (size > MAX_INPUT_BYTES) {
-          return Effect.fail(
-            new InputError({ message: `${name} exceeds the 16 MiB limit.` })
-          );
-        }
-
-        return Effect.try({
-          catch: invalidEncoding(name),
-          try: () => parts.push(decoder.decode(chunk, { stream: true })),
-        });
-      }),
-      Effect.catchDefect((cause) => Effect.fail(readError(cause)))
-    );
-    parts.push(
-      yield* Effect.try({
-        catch: invalidEncoding(name),
-        try: () => decoder.decode(),
-      })
-    );
-
-    return parts.join("");
-  });
+  source.pipe(
+    Stream.mapError((failure) => readError(failure.cause ?? failure)),
+    Stream.catchDefect((cause) => Stream.fail(readError(cause))),
+    Stream.limitBytes(MAX_INPUT_BYTES, () =>
+      Stream.fail(
+        new InputError({ message: `${name} exceeds the 16 MiB limit.` })
+      )
+    ),
+    Stream.pipeThroughChannel(Channel.decodeText("utf-8", { fatal: true })),
+    Stream.mkString,
+    Effect.catchDefect((cause) => Effect.fail(invalidEncoding(name)(cause)))
+  );
 
 const readStdin = Effect.gen(function* readStandardInput() {
   const { stdin } = yield* Stdio;

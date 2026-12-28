@@ -28,7 +28,7 @@ const TICK_EDGE_TOLERANCE_PX = 10;
 const MIN_VERTICAL_TICK_CLUSTER = 3;
 const RIGHT_ALIGN_VALUES = new Set(["-webkit-right", "end", "right"]);
 
-// Gap: rbush indexes axis-aligned bounding boxes only, so rotated parallel labels need a 4-corner SAT filter to avoid false positives.
+// Gap: rbush indexes axis-aligned bounding boxes only, so rotated parallel labels need a 4-corner SAT filter to avoid false positives. https://github.com/mourner/rbush#readme
 const polygonsOverlap = (
   polyA: readonly (readonly [number, number])[],
   polyB: readonly (readonly [number, number])[]

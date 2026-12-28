@@ -85,6 +85,10 @@ const IMPORT_PATH = syntaxBan(
 
 const REQUIRE = syntaxBan("Use import, so that the lint can check it.");
 
+const PROTOTYPE = syntaxBan("Use the owner's public API.");
+
+const TEXT_DECODER = syntaxBan("Use Channel.decodeText from effect.");
+
 const RELATIVE = {
   code: "import(no-relative-packages)",
   expected: "Relative import",
@@ -94,10 +98,10 @@ const reexport = (name: string) => `export { value } from "${name}";
 `;
 
 const FORBIDDEN = {
-  "apps/xvx": ["cli"],
-  "packages/core": ["cli", "render", "spec"],
-  "packages/render": ["cli", "spec"],
-  "packages/spec": ["cli", "render"],
+  "apps/xvx": ["unlisted"],
+  "packages/core": ["render", "spec", "unlisted"],
+  "packages/render": ["spec", "unlisted"],
+  "packages/spec": ["render", "unlisted"],
 };
 
 const graphPlants = Object.entries(FORBIDDEN).flatMap(([folder, targets]) =>
@@ -168,10 +172,11 @@ export const copy = spec;
 ];
 
 const exemptPlants: readonly PackagePlant[] = [
-  ["apps/xvx/src/index.ts", "@xvx/cli"],
-  ["apps/xvx/src/playwright.ts", "@xvx/cli"],
+  ["apps/xvx/src/index.ts", "@xvx/unlisted"],
+  ["apps/xvx/src/playwright.ts", "@xvx/unlisted"],
   ["packages/core/src/schema/decode.ts", "@xvx/spec"],
   ["packages/core/src/testing/effect-test.ts", "@xvx/spec"],
+  ["packages/spec/src/offline-view.ts", "@xvx/render"],
   ["packages/spec/src/plants/upward.test.ts", "@xvx/render"],
 ].map(([file = "", name = ""]) => ({
   ...GRAPH,
@@ -192,6 +197,10 @@ const relativePlants: readonly PackagePlant[] = [
     file: "packages/core/src/plants/relative-upward.ts",
     source: reexport("../../../spec/src/index.ts"),
   },
+  ...["core", "render", "spec"].map((folder) => ({
+    file: `packages/${folder}/src/plants/relative-app.ts`,
+    source: reexport("../../../../apps/xvx/src/index.ts"),
+  })),
 ].map((plant) => ({ ...RELATIVE, ...plant }));
 
 const testingPlants: readonly PackagePlant[] = [
@@ -207,6 +216,10 @@ const testingPlants: readonly PackagePlant[] = [
 
 const externalPlants: readonly PackagePlant[] = [
   ["apps/xvx/src/plants/playwright.ts", "playwright"],
+  ["packages/core/src/plants/app.ts", "xvx-lint"],
+  ["packages/render/src/plants/app.ts", "xvx-lint/playwright"],
+  ["packages/spec/src/plants/app.ts", "xvx-lint"],
+  ["packages/core/src/plants/colorjs-lookalike.ts", "colorjsXio"],
   ["packages/core/src/plants/bun-test.ts", "bun:test"],
   ["packages/core/src/plants/sqlite.ts", "bun:sqlite"],
   ["packages/core/src/plants/files.ts", "node:fs"],
@@ -292,6 +305,39 @@ export const command = ChildProcess.make("git", ["status"]);
   },
 ];
 
+const prototypeSource = `export const base = Map.prototype;
+`;
+
+const syntaxPlants: readonly PackagePlant[] = [
+  {
+    ...PROTOTYPE,
+    file: "packages/spec/src/plants/prototype-read.ts",
+    source: prototypeSource,
+  },
+  {
+    ...PROTOTYPE,
+    file: "packages/core/src/schema/decode.ts",
+    source: `Array.prototype.at = () => null;
+`,
+  },
+  ...[
+    "apps/xvx/src/cli/text-decoder.ts",
+    "apps/xvx/src/playwright.ts",
+    "packages/spec/src/offline-view.ts",
+  ].map((file) => ({
+    ...TEXT_DECODER,
+    file,
+    source: `export const decoder = new TextDecoder("utf-8", { fatal: true });
+`,
+  })),
+  {
+    ...REQUIRE,
+    file: "packages/spec/src/offline-view.ts",
+    source: `export const spec = require("@xvx/core");
+`,
+  },
+];
+
 /** Planted violations covering package-graph, allowlist, and chokepoint rules in oxlint.policy.ts. */
 export const packagePlants: readonly PackagePlant[] = [
   ...graphPlants,
@@ -301,9 +347,10 @@ export const packagePlants: readonly PackagePlant[] = [
   ...testingPlants,
   ...externalPlants,
   ...chokepointPlants,
+  ...syntaxPlants,
 ];
 
-/** Clean imports permitted by the XVX package layer graph. */
+/** Clean sources permitted by the XVX package layer graph and syntax bans. */
 export const cleanPackageSources: readonly Omit<Plant, "expected">[] = [
   {
     file: "apps/xvx/src/playwright.ts",
@@ -334,6 +381,27 @@ export const input = Stdio.pipe(Effect.map((io) => io.stdin));
     file: `packages/${folder}/src/clean/to-core.ts`,
     source: reexport("@xvx/core"),
   })),
+  {
+    file: "packages/core/src/clean/colorjs.ts",
+    source: reexport("colorjs.io"),
+  },
+  {
+    file: "packages/core/src/clean/colorjs-module.d.ts",
+    source: `declare module "colorjs.io" {
+  export const value: number;
+}
+`,
+  },
+  { file: "packages/spec/src/offline-view.ts", source: prototypeSource },
+  {
+    file: "apps/xvx/src/clean/decode-text.ts",
+    source: `import { Channel, Stream } from "effect";
+
+export const decodeUtf8 = Stream.pipeThroughChannel(
+  Channel.decodeText("utf-8", { fatal: true })
+);
+`,
+  },
   {
     file: "packages/spec/src/clean/helper.test.ts",
     source: reexport("@xvx/core/testing"),

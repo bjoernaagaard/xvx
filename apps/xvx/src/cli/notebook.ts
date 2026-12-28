@@ -13,7 +13,7 @@ const MAX_CELLS = 10_000;
 const MAX_FIGURE_OUTPUTS = 200;
 const MAX_PAYLOAD_BYTES = 8 * 1024 * 1024;
 
-// Upstream: Altair 6 saves "application/vnd.vegalite.v6.json" instead of the "+json" suffix.
+// Upstream: Altair 6 saves "application/vnd.vegalite.v6.json" instead of the "+json" suffix. https://github.com/vega/altair/blob/v6.0.0/altair/vegalite/v6/display.py
 const VEGA_LITE_MIME =
   /^application\/vnd\.vegalite\.v(?<major>\d+)(?:\.\d+)*[+.]json$/u;
 
