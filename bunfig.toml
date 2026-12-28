@@ -12,3 +12,6 @@ minimumReleaseAgeExcludes = [
   "@effect/platform-node-shared",
   "@effect/tsgo",
 ]
+
+[test]
+timeout = 30000

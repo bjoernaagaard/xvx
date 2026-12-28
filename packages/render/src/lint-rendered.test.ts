@@ -8,7 +8,7 @@ import type { Browser } from "playwright";
 import { ChromeBrowser } from "./browser.ts";
 import { lintRenderedHtml } from "./lint-rendered.ts";
 
-let sharedBrowser: Browser;
+let sharedBrowser: Browser | undefined;
 let browserLayer: Layer.Layer<ChromeBrowser>;
 let externalHitCount = 0;
 let serverUrl = "";
@@ -39,7 +39,9 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await sharedBrowser.close();
+  if (sharedBrowser !== undefined) {
+    await sharedBrowser.close();
+  }
 
   if (server !== undefined) {
     await server.stop(true);
