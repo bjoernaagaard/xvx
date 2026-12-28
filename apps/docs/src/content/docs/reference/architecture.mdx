@@ -1,0 +1,57 @@
+---
+title: Architecture
+description: Two-engine design, zero-bespoke component ownership, and XVX's strict three-layer workspace DAG.
+---
+
+XVX lints data figures across two deterministic artifact layers without inventing a custom intermediate representation (IR) or bespoke rule language.
+
+## Two-engine design
+
+```mermaid
+flowchart LR
+    accTitle: XVX two-engine architecture
+    accDescr: CLI and Playwright entrypoints dispatch specs to Spectral and Vega and rendered figures to Playwright, axe-core, and core geometry checks.
+    CLI["xvx-lint (effect/cli)"] -->|.json / .vl.json / .vg.json| Spec["@xvx/spec"]
+    CLI -->|.html / .svg| Render["@xvx/render"]
+    CLI -->|.ipynb| Notebook["Saved output dispatcher"]
+    Notebook -->|Vega-Lite / Vega MIME| Spec
+    Notebook -->|SVG / HTML MIME| Render
+    Tests["xvx-lint/playwright"] -->|caller-owned Page or Frame| Render
+    Spec --> Spectral["Spectral ruleset + createRulesetFunction"]
+    Spec --> Vega["Vega-Lite compile + interpreted Vega View"]
+    Render --> Playwright["Playwright Chrome (offline, routes aborted)"]
+    Playwright --> Axe["@axe-core/playwright (WCAG 2.2 / ARIA / tables)"]
+    Playwright --> Dom["DOM metrics -> @xvx/core (colorjs.io, rbush)"]
+    Spec --> Core["@xvx/core (catalog, profiles, SARIF 2.1.0)"]
+    Render --> Core
+```
+
+Real chart defects—effective axis domains after stacking, rendered label collisions, SVG contrast against ancestor surfaces, table column alignment, horizontal overflow—materialize only once data, scales, fonts, and layout resolve. Spectral checks authored JSON with line/column accuracy, Vega evaluates realized scales offline, and Playwright plus `axe-core` inspect live rendered DOM geometry.
+
+## Off-the-shelf component ownership
+
+| Concern | Owned by | Why |
+| --- | --- | --- |
+| Declarative spec rules & line locations | `@stoplight/spectral-core`, `@stoplight/spectral-functions`, `@stoplight/spectral-parsers` | Native JSONPath, `createRulesetFunction`, AST line/column ranges |
+| Realized chart scale domains & pie panels | `vega-lite` + `vega` (`view.scenegraph()`) | Exact runtime domains across stacking, mixed-sign data, and faceted scenes |
+| Expression evaluation | `vega-interpreter` | Runs parsed expression ASTs without `new Function` |
+| Headless browser & accessibility | `playwright` (`channel: "chrome"`) + `@axe-core/playwright` + `axe-core` | Real layout/font shaping and full WCAG 2.2 / ARIA / HTML table checks |
+| Color contrast & CVD | `colorjs.io` + `culori` | WCAG 2.2, advisory APCA, CIE deltaE2000, protanopia/deuteranopia/tritanopia |
+| 2D label collision | `rbush` | R-tree bounding-box overlap index |
+| CLI, errors, DI, schemas | `effect` 4.2.2 + `@effect/platform-bun` | Typed services, `Data.TaggedError`, `Effect.acquireRelease`, strict Schema decoding |
+| Bibliography & output | CSL-JSON + OASIS SARIF 2.1.0 (`@types/sarif`) | Interoperable citations and GitHub Code Scanning output |
+
+## Five-workspace layer DAG
+
+Every internal workspace dependency points strictly downward; same-layer packages never import each other. `bun lint --deny-warnings` and `bun check -b` enforce the graph mechanically.
+
+```text
+Layer 2 (apps)      xvx-lint (apps/xvx)           @xvx/docs (apps/docs, private)
+                      ├── @xvx/spec                 └── @xvx/core (tests: @xvx/render, @xvx/spec)
+                      ├── @xvx/render
+                      └── @xvx/core
+Layer 1 (engines)   @xvx/spec ──▶ @xvx/core       @xvx/render ──▶ @xvx/core
+Layer 0 (core)      @xvx/core (portable domain core; zero filesystem, browser, or network access)
+```
+
+For full package-graph enforcement details, see [docs/PACKAGE_LAYERS.md](https://github.com/bjoernaagaard/xvx/blob/main/docs/PACKAGE_LAYERS.md).

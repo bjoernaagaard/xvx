@@ -1,0 +1,39 @@
+---
+import { BIBLIOGRAPHY, formatCitationLabel } from "@xvx/core";
+
+const formatAuthors = (
+  authors: readonly { readonly family?: string; readonly given?: string; readonly literal?: string }[]
+) =>
+  authors
+    .map((author) =>
+      author.literal ?? [author.given, author.family].filter(Boolean).join(" ")
+    )
+    .join(", ");
+---
+
+<table tabindex="0">
+  <thead>
+    <tr>
+      <th>Citation</th>
+      <th>Authors</th>
+      <th>Title</th>
+      <th style="text-align: right">Year</th>
+    </tr>
+  </thead>
+  <tbody>
+    {
+      BIBLIOGRAPHY.map((entry) => (
+        <tr id={`bib-${entry.id}`}>
+          <td>
+            <code>{entry.id}</code> ({formatCitationLabel(entry.id)})
+          </td>
+          <td>{formatAuthors(entry.author)}</td>
+          <td>{entry.title}</td>
+          <td style="text-align: right">
+            {entry.issued["date-parts"][0]?.[0] ?? ""}
+          </td>
+        </tr>
+      ))
+    }
+  </tbody>
+</table>

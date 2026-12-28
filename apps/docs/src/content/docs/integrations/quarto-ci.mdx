@@ -1,0 +1,67 @@
+---
+title: Quarto & GitHub Code Scanning
+description: Gate Quarto HTML reports via post-render hooks and upload XVX SARIF 2.1.0 diagnostics to GitHub Code Scanning.
+---
+
+## Quarto `post-render`
+
+Enable `embed-resources: true` in HTML documents so Quarto inlines styles and scripts into each output file. Without `embed-resources: true`, Quarto links files under `site_libs/`, which XVX's offline browser aborts and flags as `render/offline-resource-blocked`.
+
+```diff title="_quarto.yml"
+ project:
+   type: default
+   output-dir: _site
++  post-render:
++    - xvx check _site/index.html
+```
+
+```yaml title="index.qmd"
+---
+title: "Sales report"
+format:
+  html:
+    embed-resources: true
+---
+```
+
+Run `quarto render`. A blocking figure defect causes `xvx check` to exit `1` and fail the render. List multiple output HTML files on the same `xvx check` line to share one Chrome session.
+
+## GitHub Code Scanning (SARIF 2.1.0)
+
+Run `xvx check --format sarif` in GitHub Actions and upload the SARIF file to GitHub Code Scanning so violations annotate pull requests inline.
+
+```yaml title=".github/workflows/figure-lint.yml"
+name: Figure lint
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  xvx:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - name: Lint figures
+        id: lint
+        continue-on-error: true
+        run: |
+          bunx xvx-lint check figures/*.vl.json reports/*.ipynb dist/*.svg \
+            --profile publication \
+            --format sarif > xvx.sarif
+      - name: Upload SARIF to GitHub Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: xvx.sarif
+      - name: Fail job on blocking figure errors
+        if: steps.lint.outcome != 'success'
+        run: exit 1
+```
+
+Upload `xvx.sarif` with `if: always()` before failing the step so PR annotations appear even when `xvx check` exits `1` or `3`.

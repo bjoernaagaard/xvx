@@ -1,0 +1,16 @@
+---
+interface Props {
+  readonly fixture: string;
+  readonly output: string;
+  readonly profile?: string;
+}
+
+const { fixture, output, profile = "default" } = Astro.props;
+---
+
+<pre
+  class="xvx-diagnostic not-content"
+  tabindex="0"
+  data-xvx-cli-fixture={fixture}
+  data-xvx-cli-profile={profile}
+>{output.trim()}</pre>

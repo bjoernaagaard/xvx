@@ -26,6 +26,7 @@ const CONFIG_FILES = [
 ];
 
 const WORKSPACES = [
+  "apps/docs",
   "apps/xvx",
   "packages/core",
   "packages/render",

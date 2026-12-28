@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 170" width="320" height="170" role="img" aria-label="Zero-baseline bar chart from 0 to 42 showing values 36 and 42">
+  <rect width="320" height="170" fill="#ffffff"/>
+  <line x1="48" y1="20" x2="48" y2="136" stroke="#334155" stroke-width="1.5"/>
+  <line x1="48" y1="136" x2="300" y2="136" stroke="#334155" stroke-width="1.5"/>
+  <text x="40" y="25" text-anchor="end" fill="#0f172a" font-size="12" font-family="system-ui, sans-serif">42</text>
+  <text x="40" y="83" text-anchor="end" fill="#0f172a" font-size="12" font-family="system-ui, sans-serif">21</text>
+  <text x="40" y="140" text-anchor="end" fill="#0f172a" font-size="12" font-family="system-ui, sans-serif">0</text>
+  <rect x="92" y="37" width="56" height="99" fill="#1d4ed8"/>
+  <rect x="196" y="20" width="56" height="116" fill="#1d4ed8"/>
+  <text x="120" y="31" text-anchor="middle" fill="#0f172a" font-size="12" font-family="system-ui, sans-serif">36</text>
+  <text x="224" y="14" text-anchor="middle" fill="#0f172a" font-size="12" font-family="system-ui, sans-serif">42</text>
+  <text x="120" y="156" text-anchor="middle" fill="#0f172a" font-size="12" font-family="system-ui, sans-serif">Plan A</text>
+  <text x="224" y="156" text-anchor="middle" fill="#0f172a" font-size="12" font-family="system-ui, sans-serif">Plan B</text>
+</svg>

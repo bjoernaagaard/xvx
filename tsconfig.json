@@ -16,6 +16,9 @@
     },
     {
       "path": "apps/xvx"
+    },
+    {
+      "path": "apps/docs"
     }
   ]
 }

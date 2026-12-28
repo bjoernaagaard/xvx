@@ -1,0 +1,51 @@
+---
+title: Diagnostic & SARIF Schema
+description: Consume XVX JSON diagnostics and OASIS SARIF 2.1.0 output in editors, agents, and GitHub Code Scanning.
+---
+
+Every XVX rule—whether emitted by `@xvx/spec`, `@xvx/render`, or `axe-core`—produces the same diagnostic record.
+
+## Diagnostic fields
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `ruleId` | `string` | Rule identifier (e.g., `chart/bar-zero-baseline`, `a11y/svg-img-alt`) |
+| `outcome` | `"passed" \| "failed" \| "inapplicable" \| "cantTell"` | W3C ACT 1.1 outcome |
+| `severity` | `"error" \| "warning" \| "note"` | Blocking (`error`) or advisory (`warning`, `note`) |
+| `location` | `{ uri, line?, column?, path?, selector? }` | Exact JSON line/column/path, CSS selector, or notebook `#cell=N&output=M` URI |
+| `message` | `string` | Measured defect summary |
+| `why` | `string` | Perceptual, statistical, or accessibility rationale |
+| `fix` | `string` | Actionable remediation in the target stack |
+| `citation` | `string` | Formatted author-year-locator string from `bibliography.csl.json` |
+
+## Example JSON diagnostic
+
+```json
+[
+  {
+    "citation": "Wilke (2019), Ch. 17; Few (2012), Ch. 9; Knaflic (2015), Ch. 2",
+    "fix": "Include 0 in the y-axis scale (remove zero: false or widen domain), or switch to a dot plot (point mark) if small differences around a high baseline are the focus.",
+    "location": {
+      "column": 9,
+      "line": 10,
+      "path": "encoding.y.scale",
+      "uri": "chart.vl.json"
+    },
+    "message": "Magnitude bar chart y-axis domain [34, 42] excludes zero.",
+    "outcome": "failed",
+    "ruleId": "chart/bar-zero-baseline",
+    "severity": "error",
+    "why": "The evaluated quantitative scale domain includes zero so bar lengths remain proportional to magnitude."
+  }
+]
+```
+
+## OASIS SARIF 2.1.0 output
+
+Pass `--format sarif` to emit a single SARIF 2.1.0 log across all checked inputs.
+
+- **Notebook fragments:** `report.ipynb#cell=1&output=0` keeps `#cell=1&output=0` as an unencoded URI fragment in `artifactLocation.uri` while percent-encoding path characters such as spaces or `#` inside filenames (`my%20dir/chart%231.ipynb#cell=0&output=0`).
+- **Batch resilience:** Operational failures (malformed files, oversized notebooks, engine errors) are recorded in `runs[0].invocations[0].toolExecutionNotifications` without discarding valid results from other inputs.
+- **Content redaction:** Rejected spec and notebook content is redacted from stderr and SARIF notifications so private data never leaks into CI logs or uploaded reports.
+
+See [Quarto & GitHub Code Scanning](/xvx/integrations/quarto-ci/) for a ready-to-copy SARIF upload workflow.

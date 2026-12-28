@@ -1,20 +1,28 @@
 {
   "name": "xvx-lint",
-  "version": "0.3.1",
-  "description": "Agent-first linter for data figures (Vega-Lite specs, HTML, tables, dashboards, and SVGs)",
+  "version": "0.3.2",
+  "description": "Agent-first linter for data figures: Vega-Lite, raw Vega, Jupyter notebooks, HTML, tables, SVG, and Playwright",
   "keywords": [
     "accessibility",
+    "altair",
     "axe-core",
     "charts",
     "data-visualization",
+    "ipynb",
+    "jupyter",
     "linter",
+    "matplotlib",
     "playwright",
+    "quarto",
     "sarif",
+    "storybook",
     "svg",
+    "vega",
     "vega-lite",
+    "vitest",
     "wcag"
   ],
-  "homepage": "https://github.com/bjoernaagaard/xvx#readme",
+  "homepage": "https://bjoernaagaard.github.io/xvx/",
   "bugs": {
     "url": "https://github.com/bjoernaagaard/xvx/issues"
   },

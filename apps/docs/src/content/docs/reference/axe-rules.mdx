@@ -1,0 +1,24 @@
+---
+title: axe-core WCAG Rules
+description: Understand dynamic a11y/<axe-rule> diagnostics emitted alongside the 19 built-in XVX catalog rules.
+---
+
+During rendered HTML and SVG audits, `@xvx/render` runs `axe-core` against WCAG 2.0, WCAG 2.1, and WCAG 2.2 A/AA rule tags in headless Chrome. Any `axe-core` violation or incomplete check is reported as a diagnostic with the prefix `a11y/<axe-id>`.
+
+## How `axe-core` maps to XVX diagnostics
+
+| `axe-core` result | XVX `outcome` | XVX `severity` | Effect on exit code |
+| --- | --- | --- | --- |
+| Violation (`serious` or `critical`) | `failed` | `error` | Blocking (`1`) |
+| Violation (`minor` or `moderate`) | `failed` | `warning` | Non-blocking (`0`) |
+| Incomplete (`cantTell`, e.g., `a11y/frame-tested`) | `cantTell` | `note` | Non-blocking (`0`) |
+
+Dynamic `a11y/*` rules stay active across every profile (`default`, `analytical`, `publication`, `accessibility`, `strict`) so serious WCAG failures are never silently filtered out.
+
+## Built-in `axe-core` extensions in XVX
+
+- **`a11y/svg-img-alt`:** XVX configures `axe-core` natively (`axe.configure`) to inspect `<svg>` figures even when an author omits `role="img"`, while skipping decorative icons (`aria-hidden="true"`, zero-size SVGs, or button/link icons). Add a root `<title>` child or `aria-label` on every informative chart SVG.
+- **`a11y/frame-tested`:** When auditing a Playwright `Frame` that contains visible nested iframes exposed to `axe-core`, XVX leaves the nested frames unentered and surfaces `axe-core`'s `a11y/frame-tested` (`cantTell`) notice so you can audit each nested frame directly.
+- **`a11y/scrollable-region-focusable`:** Any scrollable container—such as a wide Markdown table or horizontal code block—must accept keyboard focus (`tabindex="0"`).
+
+See [Rules Catalog](/xvx/reference/rules/) for the 19 built-in visualization rules and [Playwright, Vitest & Storybook](/xvx/integrations/playwright/) for frame-scoped audits.

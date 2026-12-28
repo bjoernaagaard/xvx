@@ -1,0 +1,81 @@
+---
+title: Jupyter Notebooks (.ipynb)
+description: Audit saved outputs of nbformat 4 Jupyter notebooks without executing code cells.
+---
+
+`xvx check` reads saved `display_data` and `execute_result` outputs directly from `nbformat` 4 JSON. XVX never starts a kernel, never executes cells, and ignores cell source code, streams, attachments, and tracebacks.
+
+## Static MIME dispatch flow
+
+```mermaid
+flowchart LR
+    accTitle: Jupyter notebook output dispatch
+    accDescr: Each saved notebook output routes to the highest-priority inspectable MIME type without running cells.
+    NB["report.ipynb"] --> Out["display_data / execute_result"]
+    Out -->|1. Vega-Lite v*| Spec["@xvx/spec (offline)"]
+    Out -->|2. Vega v*| Spec
+    Out -->|3. image/svg+xml| Render["Shared Chrome (@xvx/render)"]
+    Out -->|4. text/html| Render
+    Out -->|5. other image/*| Raster["cantTell render/uninspectable-figure"]
+```
+
+| Priority | MIME type | Engine |
+| --: | --- | --- |
+| 1 | `application/vnd.vegalite.v*` (`+json` or `.json`, newest major) | `lintVegaLiteSpec` |
+| 2 | `application/vnd.vega.v*` (`+json` or `.json`, newest major) | `lintVegaSpec` |
+| 3 | `image/svg+xml` | Shared offline Chrome |
+| 4 | `text/html` (wrapped in a titled HTML document) | Shared offline Chrome |
+| 5 | Other `image/*` | None (`cantTell` `render/uninspectable-figure`) |
+
+Plain text, streams, errors, and Plotly JSON without HTML are skipped without a notice. Diagnostics point to `report.ipynb#cell=<n>&output=<m>` using 0-based indices and omit line/column numbers (which do not map back into the outer `.ipynb` file).
+
+## Execute then lint in CI
+
+```bash
+jupyter nbconvert --to notebook --execute --inplace report.ipynb
+xvx check report.ipynb --format sarif
+cat report.ipynb | xvx check - --input-format ipynb --stdin-filename report.ipynb
+```
+
+## Save inspectable outputs
+
+### Altair (avoid CDN HTML)
+
+Altair's default HTML renderer loads Vega from a CDN, which XVX's offline Chrome blocks. Display the Vega-Lite MIME payload directly:
+
+```python
+import altair as alt
+from IPython.display import display
+
+data = alt.InlineData(values=[{"cat": "A", "val": 10}, {"cat": "B", "val": 25}])
+chart = alt.Chart(data).mark_bar().encode(x="cat:N", y="val:Q")
+display({"application/vnd.vegalite.v6+json": chart.to_dict()}, raw=True)
+```
+
+### Matplotlib (avoid raster PNG and path-outlined text)
+
+Switch the inline backend to SVG with real `<text>` elements and a root `<title>`:
+
+```python
+%config InlineBackend.figure_formats = ["svg"]
+%config InlineBackend.print_figure_kwargs = {"metadata": {"Title": "Quarterly sales bar chart"}}
+import matplotlib.pyplot as plt
+
+plt.rcParams["svg.fonttype"] = "none"
+plt.bar(["A", "B"], [10, 25]);
+```
+
+### pandas tables
+
+XVX renders saved HTML fragments on a clean white document without Jupyter's theme stylesheet. Set numeric column right-alignment and `font-variant-numeric: tabular-nums` with a pandas `Styler` if you want zero table typography warnings.
+
+## Safety limits
+
+| Resource | Cap | Failure scope |
+| --- | --: | --- |
+| Notebook file or stdin | 16 MiB | Whole notebook (exit `3`) |
+| Cells | 10,000 | Whole notebook (exit `3`) |
+| Figure outputs (including rasters) | 200 | Whole notebook (stops at output 201, exit `3`) |
+| Extracted output payload | 8 MiB | Single output (neighbors still linted, exit `3`) |
+
+Rejected notebook content is never echoed into stderr or SARIF `invocations`.

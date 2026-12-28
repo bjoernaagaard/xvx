@@ -1,0 +1,24 @@
+---
+title: Contributing
+description: Build, lint, test, and verify XVX workspaces and documentation locally.
+---
+
+XVX runs on **Bun >= 1.5.0**, **Effect 4.2.2**, **Ultracite**, and **`@interfere/landmines`**. Before editing code, read [AGENTS.md](https://github.com/bjoernaagaard/xvx/blob/main/AGENTS.md), [docs/CODING_RULES.md](https://github.com/bjoernaagaard/xvx/blob/main/docs/CODING_RULES.md), and [REVIEW.md](https://github.com/bjoernaagaard/xvx/blob/main/REVIEW.md).
+
+## Local commands
+
+| Task | Command |
+| --- | --- |
+| Format and auto-fix lint | `bun run fix` |
+| Full core verification gate (exit 0 required) | `bun run verify` |
+| Test one runtime package and its dependents | `bun run --filter "...@xvx/<package>" test` |
+| Develop documentation locally | `bun --filter @xvx/docs dev` |
+| Build and self-audit documentation | `bun --filter @xvx/docs verify` |
+| Run all pre-commit hooks | `pre-commit run --all-files` |
+
+## Core engineering rules
+
+- **Zero-bespoke policy:** adopt installed libraries (`Spectral`, `Vega`, `Playwright`, `axe-core`, `colorjs.io`, `culori`, `rbush`, `Effect`, `Starlight`) before writing custom helpers. Cite an upstream URL or `org/repo#123` on the same line of every `// Gap:` or `// Upstream:` comment.
+- **No disable comments or `any`/`as`:** keep `oxlint.config.ts`, `oxlint.policy.ts`, and `tsconfig.base.json` strict. Every new policy ban gets a planted negative fixture in `apps/xvx/src/testing/package-plants.ts`.
+- **Copyright boundary:** local reference texts under `/sources/` remain strictly untracked and blocked by `forbid-copyrighted-sources`. Publish only original synthesized rules and CSL-JSON citations.
+- **Documentation standards:** write guides under `$plain-writing` (direct sentences, consistent terminology, no demonstrative pronouns or negative contrasts) and `$show-me` (concise tested visuals where they clarify the point faster than prose).

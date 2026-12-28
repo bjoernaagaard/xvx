@@ -1,0 +1,77 @@
+---
+title: Install & Quickstart
+description: Install xvx-lint, align Playwright peer dependencies, and run a first figure check.
+---
+
+import { Aside, Steps, TabItem, Tabs } from "@astrojs/starlight/components";
+
+Run `xvx-lint` directly with `bunx`, install the `xvx` command globally, or add `xvx-lint` as a dev dependency for Playwright Test.
+
+## Requirements
+
+| Requirement | Version | Needed for |
+| --- | --- | --- |
+| [Bun](https://bun.sh) | `>= 1.5.0` | `xvx` / `xvx-lint` CLI |
+| Node.js ESM | `>= 22` | `xvx-lint/playwright` subpath in Playwright, Vitest, or Storybook |
+| Google Chrome | Current stable | Rendered HTML, SVG, and notebook HTML/SVG inspection (`channel: "chrome"`) |
+| `playwright` peer dependency | `>= 1.60.0 < 2.0.0` | Rendered inspection and `xvx-lint/playwright` |
+
+Vega-Lite specs, raw Vega specs, and notebooks containing only specs or raster outputs never launch Chrome.
+
+## Install
+
+<Tabs>
+  <TabItem label="Run once (bunx)">
+    ```bash bunx xvx-lint check chart.vl.json ```
+  </TabItem>
+  <TabItem label="Global CLI">
+    ```bash bun add -g xvx-lint xvx --version ```
+  </TabItem>
+  <TabItem label="Playwright project">
+    ```bash npm install --save-dev @playwright/test playwright xvx-lint ```
+  </TabItem>
+</Tabs>
+
+<Aside type="tip" title="Keep Playwright versions aligned">
+  When a project pins an older `@playwright/test` without listing `playwright`,
+  npm can install two different `playwright` copies and cause duplicate `Page`
+  types in TypeScript. Pin `playwright` to the exact same version as
+  `@playwright/test` in `package.json`.
+</Aside>
+
+## Run a first check
+
+<Steps>
+
+1. Create a sample bar chart with a truncated y-axis:
+
+   ```bash
+   cat <<'EOF' > chart.vl.json
+   {
+     "data": { "values": [{ "a": "A", "b": 36 }, { "a": "B", "b": 42 }] },
+     "mark": "bar",
+     "encoding": {
+       "x": { "field": "a", "type": "nominal" },
+       "y": { "field": "b", "type": "quantitative", "scale": { "domain": [34, 42] } }
+     }
+   }
+   EOF
+   ```
+
+2. Lint the chart:
+
+   ```bash
+   xvx check chart.vl.json
+   ```
+
+   XVX exits `1` and reports `chart/bar-zero-baseline` with the exact JSON path, rationale, fix, and citation.
+
+3. List all rules active in a profile:
+
+   ```bash
+   xvx rules --profile default
+   ```
+
+</Steps>
+
+Next: learn how [CLI batching and standard input](/xvx/start/cli/) handle mixed files in one invocation.

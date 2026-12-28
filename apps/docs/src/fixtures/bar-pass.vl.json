@@ -1,0 +1,17 @@
+{
+  "data": {
+    "values": [
+      { "a": "A", "b": 36 },
+      { "a": "B", "b": 42 }
+    ]
+  },
+  "encoding": {
+    "x": { "field": "a", "type": "nominal" },
+    "y": {
+      "field": "b",
+      "scale": { "zero": true },
+      "type": "quantitative"
+    }
+  },
+  "mark": "bar"
+}

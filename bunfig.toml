@@ -12,3 +12,4 @@ minimumReleaseAgeExcludes = [
   "@effect/platform-node-shared",
   "@effect/tsgo",
 ]
+publicHoistPattern = ["@bruits/*"]

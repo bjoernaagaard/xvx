@@ -1,0 +1,93 @@
+---
+title: XVX
+description: Agent-first linter for data figures — Vega-Lite, raw Vega, Jupyter notebooks, HTML, SVG, and Playwright.
+template: splash
+hero:
+  tagline: Catch truncated axes, low-contrast SVG text, colliding labels, and broken chart accessibility before figures ship.
+  actions:
+    - text: Get started
+      link: /xvx/start/install/
+      icon: right-arrow
+    - text: Browse 19 rules
+      link: /xvx/reference/rules/
+      variant: secondary
+---
+
+import { Card, CardGrid, Steps } from "@astrojs/starlight/components";
+import DiagnosticBox from "../../components/diagnostic-box.astro";
+import FigureCompare from "../../components/figure-compare.astro";
+import barFailSvg from "../../fixtures/bar-fail.svg?raw";
+import barPassSvg from "../../fixtures/bar-pass.svg?raw";
+import { CLI_DIAGNOSTICS } from "../../fixtures/cli-outputs.ts";
+
+## Catch misleading charts automatically
+
+XVX inspects declarative specs, saved Jupyter notebook outputs, standalone HTML or SVG files, and live Playwright pages. Every diagnostic reports what failed, where the issue lives, why it misleads readers, how to fix it, and the research citation behind the rule.
+
+<FigureCompare
+  failTitle="Truncated baseline (34–42)"
+  failSvg={barFailSvg}
+  failCaption="Values 36 and 42 differ by 1.17x, yet starting the y-axis at 34 makes Plan B look 4.0x taller."
+  passTitle="Zero baseline restored (0–42)"
+  passSvg={barPassSvg}
+  passCaption="Starting the y-axis at 0 preserves the true 1.17x magnitude ratio."
+/>
+
+<DiagnosticBox fixture="bar-fail.vl.json" output={CLI_DIAGNOSTICS.barFail} />
+
+```diff title="bar.vl.json"
+   "y": {
+     "field": "b",
+     "type": "quantitative",
+-    "scale": { "domain": [34, 42] }
++    "scale": { "zero": true }
+   }
+```
+
+## First check in 60 seconds
+
+<Steps>
+
+1. Run XVX on a Vega-Lite spec, raw Vega spec, Jupyter notebook, or rendered figure:
+
+   ```bash
+   bunx xvx-lint check chart.vl.json
+   ```
+
+2. Audit rendered figures inside Playwright Test, Vitest Browser Mode, or Storybook:
+
+   ```ts
+   import { checkFigure } from "xvx-lint/playwright";
+
+   const diagnostics = await checkFigure(page, "#sales-chart");
+   ```
+
+3. Upload OASIS Static Analysis Results Interchange Format (SARIF) 2.1.0 output to GitHub Code Scanning:
+
+   ```bash
+   xvx check report.ipynb figure.svg --format sarif > xvx.sarif
+   ```
+
+</Steps>
+
+## What XVX covers
+
+<CardGrid>
+  <Card title="Two native engines" icon="rocket">
+    Spectral and Vega evaluate declarative specs offline with zero browser
+    startup; Playwright and `axe-core` inspect live rendered DOM and SVG
+    geometry.
+  </Card>
+  <Card title="19 cited rules + WCAG 2.2" icon="open-book">
+    Rules synthesize 21 foundational visualization and accessibility sources
+    using W3C Accessibility Conformance Testing (ACT) outcomes.
+  </Card>
+  <Card title="Static notebook safety" icon="document">
+    `xvx check report.ipynb` reads saved `nbformat` 4 outputs without starting a
+    kernel or executing code cells.
+  </Card>
+  <Card title="Agent-ready output" icon="laptop">
+    Machine-readable JSON, SARIF 2.1.0, and `/xvx/llms-full.txt` let coding
+    agents diagnose and repair figures in one loop.
+  </Card>
+</CardGrid>

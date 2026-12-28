@@ -1,0 +1,118 @@
+---
+title: Playwright, Vitest & Storybook
+description: Audit caller-owned Playwright pages and component-test frames with xvx-lint/playwright.
+---
+
+import { Aside, TabItem, Tabs } from "@astrojs/starlight/components";
+
+`xvx-lint/playwright` exports `checkPage(target, options?)` and `checkFigure(target, rootSelector, options?)` as Node-compatible ESM with TypeScript declarations. Pass either a Playwright `Page` or a Playwright `Frame`—covering end-to-end tests, iframes, Vitest Browser Mode, and Storybook.
+
+## API behavior
+
+- **Diagnostics resolve cleanly:** `checkPage` and `checkFigure` return `readonly Diagnostic[]` (including blocking `error` diagnostics) so test suites assert on the returned array directly.
+- **Operational failures reject with `RenderLintError`:** empty, invalid, or unmatched `rootSelector`, a closed page, a frame with no rendered size (hidden, collapsed, or inside a hidden outer iframe), a sandboxed frame without `allow-scripts`, or a timeout past 15 seconds.
+- **Caller state stays intact:** XVX restores any preloaded `window.axe` on the audited frame and never navigates, reroutes, or closes the caller's page.
+
+<Aside type="caution" title="Caller-owned browser isolation">
+  `checkPage` and `checkFigure` audit a browser context that your test suite
+  already opened. Before auditing untrusted content, configure `chromiumSandbox:
+  true`, `offline: true`, and route filtering yourself—or see [Offline & Trust
+  Boundaries](/xvx/security/trust-model/).
+</Aside>
+
+## Setup by test runner
+
+<Tabs>
+  <TabItem label="Playwright Test">
+    ```ts title="figure.spec.ts"
+    import { expect, test } from "@playwright/test";
+    import { checkFigure, checkPage } from "xvx-lint/playwright";
+
+    test("figure has no blocking diagnostics", async ({ page }) => {
+      await page.goto("http://localhost:3000/report");
+      const diagnostics = await checkFigure(page, "#sales-chart");
+      const errors = diagnostics.filter(
+        (d) => d.outcome === "failed" && d.severity === "error"
+      );
+      expect(errors).toEqual([]);
+    });
+
+    test("full page passes accessibility profile", async ({ page }) => {
+      await page.goto("http://localhost:3000/report");
+      const diagnostics = await checkPage(page, { profile: "accessibility" });
+      expect(
+        diagnostics.filter((d) => d.outcome === "failed" && d.severity === "error")
+      ).toEqual([]);
+    });
+    ```
+
+  </TabItem>
+  <TabItem label="Vitest Browser Mode">
+    Vitest renders each test file inside an iframe. Audit that `Frame` from a custom server-side browser command using `context.frame()` (a Playwright `Frame`, distinct from `context.iframe`):
+
+    ```ts title="audit-command.ts"
+    import type { BrowserCommand } from "vitest/node";
+    import { checkFigure } from "xvx-lint/playwright";
+
+    type Diagnostics = Awaited<ReturnType<typeof checkFigure>>;
+
+    export const auditFigure: BrowserCommand<[rootSelector: string]> = async (
+      context,
+      rootSelector
+    ) => {
+      try {
+        return await checkFigure(await context.frame(), rootSelector);
+      } catch (error) {
+        const reason =
+          error instanceof Error ? (error.cause ?? error.message) : error;
+        throw new Error(`xvx could not audit ${rootSelector}: ${String(reason)}`);
+      }
+    };
+
+    declare module "vitest/browser" {
+      interface BrowserCommands {
+        auditFigure: (rootSelector: string) => Promise<Diagnostics>;
+      }
+    }
+    ```
+
+    ```ts title="figure.test.ts"
+    import { expect, test } from "vitest";
+    import { commands } from "vitest/browser";
+
+    test("revenue figure has no blocking defects", async () => {
+      document.body.innerHTML = `<section id="figure">...</section>`;
+      const diagnostics = await commands.auditFigure("#figure");
+      expect(
+        diagnostics.filter((d) => d.outcome === "failed" && d.severity === "error")
+      ).toEqual([]);
+    });
+    ```
+
+  </TabItem>
+  <TabItem label="Storybook (@storybook/addon-vitest)">
+    Reuse `audit-command.ts` in the Storybook Vitest project and guard the browser command inside `play` so Storybook's standalone UI skips Vitest-only RPC calls:
+
+    ```tsx title="Figure.stories.tsx"
+    play: async () => {
+      if ("__vitest_browser__" in globalThis) {
+        const { commands } = await import("vitest/browser");
+        const diagnostics = await commands.auditFigure("#figure");
+        await expect(
+          diagnostics.filter((d) => d.outcome === "failed" && d.severity === "error")
+        ).toEqual([]);
+      }
+    },
+    ```
+
+  </TabItem>
+</Tabs>
+
+## Frame scope rules
+
+| Condition inside audited `Frame` | Behavior |
+| --- | --- |
+| Parent document and sibling iframes | Ignored |
+| Visible nested iframe exposed to `axe-core` | Unentered; emits non-blocking `cantTell` `a11y/frame-tested` notice |
+| Nested iframe with `aria-hidden="true"` | Skipped without notice |
+| Detached, zero-size, hidden, or script-blocked iframe | Rejects with `RenderLintError` |

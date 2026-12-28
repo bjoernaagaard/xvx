@@ -1,0 +1,145 @@
+---
+title: Python & R Pipelines
+description: Lint Matplotlib, pytest-mpl, Altair, raw Vega, R svglite, and R vdiffr figures with xvx.
+---
+
+import { TabItem, Tabs } from "@astrojs/starlight/components";
+
+Pipe figures straight into `xvx check -` from Python or R test suites without creating temporary files, or batch-check generated SVG snapshots on disk.
+
+## Python
+
+<Tabs>
+  <TabItem label="Matplotlib (stdin)">
+    By default, Matplotlib sets `svg.fonttype = "path"`, turning text into `<path>` outlines that trigger `cantTell` `render/uninspectable-figure`. Set `svg.fonttype = "none"` to keep real `<text>` elements and pass `metadata={"Title": "..."}` to satisfy `a11y/svg-img-alt`:
+
+    ```python
+    import io
+    import subprocess
+    import matplotlib.pyplot as plt
+
+    with plt.rc_context({"svg.fonttype": "none"}):
+        fig, ax = plt.subplots(figsize=(4, 3))
+        ax.bar(["A", "B", "C"], [10, 25, 18], color="#1f77b4")
+        ax.set_title("Quarterly sales")
+
+        buf = io.StringIO()
+        fig.savefig(buf, format="svg", metadata={"Title": "Quarterly sales bar chart"})
+
+    result = subprocess.run(
+        ["xvx", "check", "-", "--input-format", "svg", "--stdin-filename", "sales.svg"],
+        input=buf.getvalue(),
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    ```
+
+  </TabItem>
+  <TabItem label="pytest-mpl">
+    Run XVX on an SVG export inside your `pytest-mpl` test before returning `fig` for PNG visual comparison:
+
+    ```python
+    import io
+    import subprocess
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import pytest
+
+
+    def assert_xvx_clean(fig, *, title: str, filename: str) -> None:
+        buf = io.StringIO()
+        with plt.rc_context({"svg.fonttype": "none"}):
+            fig.savefig(buf, format="svg", metadata={"Title": title})
+        result = subprocess.run(
+            ["xvx", "check", "-", "--input-format", "svg", "--stdin-filename", filename],
+            input=buf.getvalue(),
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+
+    @pytest.mark.mpl_image_compare
+    def test_sales_chart():
+        fig, ax = plt.subplots(figsize=(4, 3))
+        ax.bar(["A", "B", "C"], [10, 25, 18], color="#1f77b4")
+        ax.set_title("Quarterly sales")
+        assert_xvx_clean(fig, title="Quarterly sales bar chart", filename="sales.svg")
+        return fig
+    ```
+
+  </TabItem>
+  <TabItem label="Altair">
+    Altair outputs Vega-Lite JSON directly, so `xvx` checks charts offline with zero Chrome startup:
+
+    ```bash
+    python3 - <<'PY' | xvx check - --input-format vl.json --stdin-filename sales.vl.json
+    import altair as alt
+
+    data = alt.InlineData(
+        values=[
+            {"cat": "A", "val": 10},
+            {"cat": "B", "val": 25},
+            {"cat": "C", "val": 18},
+        ]
+    )
+    chart = alt.Chart(data).mark_bar().encode(x="cat:N", y="val:Q")
+    print(chart.to_json())
+    PY
+    ```
+
+  </TabItem>
+  <TabItem label="Raw Vega">
+    Name raw Vega v5 or v6 files `.vg.json` (or include a Vega `$schema` URL in `.json`):
+
+    ```bash
+    xvx check chart.vg.json
+    cat chart.vg.json | xvx check - --input-format vg.json --stdin-filename sales.vg.json
+    ```
+
+    Incompatible Vega 5 constructs or specs over [evaluation limits](/xvx/security/trust-model/#spec-evaluation-limits) emit a `cantTell` `spec/incomplete-evaluation` notice.
+
+  </TabItem>
+</Tabs>
+
+## R
+
+<Tabs>
+  <TabItem label="svglite::stringSVG()">
+    `svglite` emits real `<text>` elements. Insert a root `<title>` element so `a11y/svg-img-alt` passes:
+
+    ```bash
+    Rscript -e '
+    svg <- svglite::stringSVG({
+      barplot(c(A = 10, B = 25, C = 18), main = "Quarterly sales", col = "#1f77b4")
+    }, width = 5, height = 4)
+    svg <- sub("<svg([^>]*)>", "<svg\\1><title>Quarterly sales bar chart</title>", svg)
+    cat(svg)
+    ' | xvx check - --input-format svg --stdin-filename r-sales.svg
+    ```
+
+  </TabItem>
+  <TabItem label="vdiffr snapshots">
+    Wrap `vdiffr::write_svg()` to inject a root `<title>`, then batch-check snapshot SVGs under `tests/testthat/_snaps/`:
+
+    ```r
+    write_accessible_svg <- function(plot, file, title = "") {
+      vdiffr::write_svg(plot, file, title)
+      svg <- paste(readLines(file, warn = FALSE), collapse = "\n")
+      label <- if (nzchar(title)) title else "Plot figure"
+      svg <- sub("<svg([^>]*)>", sprintf("<svg\\1><title>%s</title>", label), svg)
+      writeLines(svg, file)
+    }
+    ```
+
+    ```bash
+    NOT_CRAN=true Rscript -e 'testthat::test_dir("tests/testthat")'
+    xvx check tests/testthat/_snaps/plots/*.svg
+    ```
+
+  </TabItem>
+</Tabs>

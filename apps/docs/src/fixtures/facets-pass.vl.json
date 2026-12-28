@@ -1,0 +1,16 @@
+{
+  "data": {
+    "values": [
+      { "g": "North", "x": "Q1", "y": 10 },
+      { "g": "North", "x": "Q2", "y": 20 },
+      { "g": "South", "x": "Q1", "y": 50 },
+      { "g": "South", "x": "Q2", "y": 80 }
+    ]
+  },
+  "encoding": {
+    "facet": { "field": "g", "type": "nominal" },
+    "x": { "field": "x", "type": "nominal" },
+    "y": { "field": "y", "type": "quantitative" }
+  },
+  "mark": "line"
+}
