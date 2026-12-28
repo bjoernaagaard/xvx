@@ -37,7 +37,7 @@ flowchart TB
 | Package | `src/` folders | Public entrypoints |
 | --- | --- | --- |
 | `@xvx/core` | `catalog`, `domain`, `schema`, `testing` | `.` (`src/index.ts`), `./testing` (`src/testing/effect-test.ts`) |
-| `@xvx/spec` | `compiled-marks.ts`, `dataset-lineage.ts`, `evaluation-limits.ts`, `lint-spec.ts`, `mark-encoding.ts`, `raw-rules.ts`, `ruleset.ts`, `spec-error.ts`, `spec-source.ts`, `spectral-functions.ts`, `vega-eval.ts` | `.` (`src/index.ts`) |
+| `@xvx/spec` | `bar-channels.ts`, `compiled-marks.ts`, `dataset-lineage.ts`, `evaluation-limits.ts`, `lint-spec.ts`, `mark-encoding.ts`, `offline-view.ts`, `raw-rules.ts`, `ruleset.ts`, `spec-error.ts`, `spec-source.ts`, `spectral-functions.ts`, `vega-eval.ts` | `.` (`src/index.ts`) |
 | `@xvx/render` | `audit-roots.ts`, `browser.ts`, `dom-collect.ts`, `dom-scope.ts`, `figure-checks.ts`, `inspect-dom.ts`, `lint-rendered.ts`, `page-audit.ts`, `render-checks.ts`, `render-error.ts`, `svg-underlay.ts` | `.` (`src/index.ts`) |
 | `xvx-lint` | `cli` (`batch-failed-error.ts`, `input.ts`, `lint-failed-error.ts`, `main.ts`, `notebook.ts`, `output.ts`, `usage-error.ts`), `testing`, `index.ts`, `playwright.ts` | `bin: xvx, xvx-lint` (`dist/index.js`), `./playwright` (`dist/playwright.js`, `dist/playwright.d.ts`) |
 

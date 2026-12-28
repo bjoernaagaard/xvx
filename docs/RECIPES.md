@@ -136,7 +136,7 @@ xvx check chart.vg.json
 cat chart.vg.json | xvx check - --input-format vg.json --stdin-filename sales.vg.json
 ```
 
-A schema-less `.json` file is checked as Vega-Lite, so give schema-less raw Vega the `.vg.json` extension. XVX bundles the Vega 6 schema and runtime. A Vega 5 spec that they cannot verify, or a spec that exceeds the [evaluation limits](../SECURITY.md#security-boundaries), gets a `cantTell` `spec/incomplete-evaluation` notice instead of a pass.
+A schema-less `.json` file is checked as Vega-Lite, so give schema-less raw Vega the `.vg.json` extension. XVX bundles the Vega 6 schema and runtime. A Vega 5 spec that they cannot verify, or a spec that exceeds the [evaluation limits](../SECURITY.md#spec-evaluation-limits), gets a `cantTell` `spec/incomplete-evaluation` notice instead of a pass.
 
 ## Jupyter notebooks (`.ipynb`)
 
@@ -186,7 +186,7 @@ plt.bar(["A", "B"], [10, 25]);
 
 XVX renders HTML outputs, such as pandas tables, on a white page without Jupyter's own theme styles. Set number alignment and `tabular-nums` in the output itself, for example with a pandas `Styler`.
 
-Limits: 16 MiB per notebook, 10,000 cells, 200 figure outputs, and 8 MiB per output. A notebook over a limit fails with exit code `3`. When one output fails, XVX still reports the others, records the failure in SARIF `invocations`, and exits `3`.
+Limits: 16 MiB per notebook, 10,000 cells, 200 figure outputs, and 8 MiB per output. Every failure exits `3`. When one output is malformed, too large, or cannot be checked, XVX still reports the others and records the failure in SARIF `invocations`.
 
 ## R `svglite::stringSVG()`
 
@@ -347,7 +347,7 @@ Run `npx playwright test`. Because `checkPage` and `checkFigure` audit a caller-
 
 ## Frame audits in component tests
 
-Pass a `Frame` to audit a figure inside an iframe. Selectors resolve inside that frame, and frames nested in it are reported as `cantTell` `a11y/frame-tested` notices.
+Pass a `Frame` to audit a figure inside an iframe. Selectors resolve inside that frame, and visible frames nested in it, unless `aria-hidden="true"`, are reported as `cantTell` `a11y/frame-tested` notices.
 
 ### Vitest Browser Mode
 

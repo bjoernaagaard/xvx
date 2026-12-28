@@ -136,9 +136,43 @@ const files = {
   "cells-over.ipynb": notebook(...repeat(10_001, markdown)),
   "chart.vg.json": JSON.stringify(vega(TRUNCATED)),
   "figure.svg": PALE,
+  "leak.ipynb": notebook(
+    code(
+      ...[
+        { field: SECRET },
+        { equal: { month: SECRET }, field: "a" },
+        { equal: { quarter: SECRET }, field: "a" },
+      ].map((filter) =>
+        display({ [LITE_V6]: { mark: "point", transform: [{ filter }] } })
+      ),
+      display({
+        [LITE_V6]: {
+          mark: "point",
+          params: [{ name: SECRET, value: 1 }],
+          transform: [{ from: { key: "a", param: SECRET }, lookup: "a" }],
+        },
+      }),
+      display({ [LITE_V6]: { title: SECRET } })
+    )
+  ),
+  "malformed-output.ipynb": notebook(
+    code(
+      display({ [LITE_V6]: lite(TRUNCATED) }),
+      { data: null, output_type: "display_data" },
+      display(png),
+      { data: [SECRET], output_type: "execute_result" },
+      { data: SECRET, output_type: "display_data" },
+      { output_type: SECRET }
+    ),
+    code(display(png))
+  ),
   "nooutputs.ipynb": notebook({ cell_type: "code", source: SECRET }),
   "outputs-limit.ipynb": notebook(code(...repeat(200, display(png)))),
   "outputs-over.ipynb": notebook(code(...repeat(201, display(png)))),
+  "outputs-eager.ipynb": notebook(
+    code(...repeat(201, display(png)), { data: null, output_type: SECRET }),
+    { cell_type: SECRET }
+  ),
   "partial.ipynb": notebook(
     code(
       display({ [LITE_V6]: lite(TRUNCATED) }),
@@ -231,7 +265,7 @@ const run = async (
     child.exited,
   ]);
 
-  return { exitCode, stderr, stdout };
+  return { exitCode, stderr: Bun.stripANSI(stderr), stdout };
 };
 
 type CliRun = Awaited<ReturnType<typeof run>>;
@@ -257,6 +291,11 @@ const readUris = (result: CliRun) =>
     )
   );
 
+const readFailures = (result: CliRun) =>
+  parseSarif(result)?.invocations?.flatMap((item) =>
+    item.toolExecutionNotifications.map(({ message }) => message.text)
+  );
+
 const INVALID = [
   "badcell.ipynb",
   "nooutputs.ipynb",
@@ -266,6 +305,8 @@ const INVALID = [
 
 let atLimit: CliRun;
 let invalid: CliRun;
+let leak: CliRun;
+let malformedOutput: CliRun;
 let mixed: CliRun;
 let outputLimit: CliRun;
 let overLimit: CliRun;
@@ -291,6 +332,8 @@ beforeAll(async () => {
   [
     atLimit,
     invalid,
+    leak,
+    malformedOutput,
     mixed,
     outputLimit,
     overLimit,
@@ -303,12 +346,15 @@ beforeAll(async () => {
   ] = await Promise.all([
     run(["cells-limit.ipynb"]),
     run(INVALID),
+    run(["leak.ipynb"], "sarif"),
+    run(["malformed-output.ipynb"], "sarif"),
     run([SPACED, "chart.vg.json", "figure.svg"], "sarif"),
     run(["outputs-limit.ipynb"]),
     run([
       "oversized.ipynb",
       "cells-over.ipynb",
       "outputs-over.ipynb",
+      "outputs-eager.ipynb",
       "payload-over.ipynb",
     ]),
     run(["-", "--input-format", "ipynb"], "json", oversized),
@@ -393,9 +439,7 @@ describe("xvx check Jupyter notebooks", () => {
       `partial.ipynb#cell=0&output=4 ${BASELINE}`,
     ]);
 
-    const failures = parseSarif(partial)?.invocations?.flatMap((item) =>
-      item.toolExecutionNotifications.map(({ message }) => message.text)
-    );
+    const failures = readFailures(partial);
 
     expect(failures).toEqual([
       expect.stringContaining("partial.ipynb#cell=0&output=1: Spec lint"),
@@ -404,6 +448,46 @@ describe("xvx check Jupyter notebooks", () => {
     ]);
     expect(partial.stderr.trim().split("\n")).toEqual(failures ?? []);
     expect(partial.stderr).not.toContain(SECRET);
+  });
+
+  test("reports a malformed output on its own and keeps its neighbors", () => {
+    expect(malformedOutput.exitCode).toBe(3);
+    expect(readUris(malformedOutput)).toEqual([
+      `malformed-output.ipynb#cell=0&output=0 ${BASELINE}`,
+      `malformed-output.ipynb#cell=0&output=2 ${RASTER}`,
+      `malformed-output.ipynb#cell=1&output=0 ${RASTER}`,
+    ]);
+
+    const failures = [1, 3, 4, 5].map(
+      (output) =>
+        `malformed-output.ipynb#cell=0&output=${output}: Malformed notebook output. Expected a known output type and a MIME bundle.`
+    );
+
+    expect(readFailures(malformedOutput)).toEqual(failures);
+    expect(malformedOutput.stderr.trim().split("\n")).toEqual(failures);
+    expect(malformedOutput.stderr).not.toContain(LAUNCH);
+  });
+
+  test("never repeats rejected Vega-Lite content in stderr or SARIF", () => {
+    expect(leak.exitCode).toBe(3);
+    expect(leak.stdout).not.toContain(SECRET);
+    expect(leak.stderr).not.toContain(SECRET);
+
+    const prefix = "Spec lint failed during compile: ";
+
+    const failures = [
+      "Invalid field predicate",
+      "Invalid month",
+      "Invalid Vega-Lite input",
+      "Invalid Vega-Lite input",
+      "Invalid specification. Expected a mark or composition.",
+    ].map(
+      (reason, output) =>
+        `leak.ipynb#cell=0&output=${output}: ${prefix}${reason}`
+    );
+
+    expect(readFailures(leak)).toEqual(failures);
+    expect(leak.stderr.trim().split("\n")).toEqual(failures);
   });
 
   test("rejects malformed and non-v4 notebooks without echoing their content", () => {
@@ -433,6 +517,7 @@ describe("xvx check Jupyter notebooks", () => {
       "oversized.ipynb: Jupyter notebook exceeds the 16 MiB limit.",
       "cells-over.ipynb: Jupyter notebook exceeds the 10000 cell limit.",
       "outputs-over.ipynb: Jupyter notebook exceeds the 200 figure output limit.",
+      "outputs-eager.ipynb: Jupyter notebook exceeds the 200 figure output limit.",
       "payload-over.ipynb#cell=0&output=0: Notebook output exceeds the 8 MiB limit.",
     ]);
     expect(oversizedStdin.exitCode).toBe(3);

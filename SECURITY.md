@@ -25,17 +25,30 @@ Report vulnerabilities privately using [GitHub Private Vulnerability Reporting](
 
 **`xvx check` has no CPU or memory limit for spec evaluation. When you evaluate hostile specs, run it under external CPU, memory, and time limits.** Vega transforms, regular expressions, and combinations of allowed operators run synchronously, so XVX cannot interrupt them.
 
-XVX does reject the known expansive constructs before or during evaluation:
+XVX does bound or reject the known expansive constructs before or during evaluation. Each budget applies to one spec, including its nested facets:
 
-| Limit | Value |
+| Construct | Limit |
 | --- | --- |
-| Operators, inline rows, and `sequence` values together | 50,000 per spec |
-| Interpreted expression work | 2,000,000 units per spec |
-| Rejected transforms | `cross`, `force`, `wordcloud`, `contour`, `kde2d`, `isocontour`, and `graticule` with custom parameters |
-| Rejected expression functions | `timeSequence`, `utcSequence`, `modify`, `setdata` |
-| Rejected data formats | `csv`, `tsv`, and `dsv`, whose parser compiles code from the header row |
+| Runtime operators, `sequence` transform values, and parsed input rows, including rows in JSON-encoded strings | 50,000 together |
+| Interpreted expression work, including values from the `sequence` function | 2,000,000 units |
+| One `sequence` function call | 50,000 values, with literal arguments only |
+| `cross` transforms and crossed facets | 2,000,000 combinations in total |
+| Crossed facet dimensions | 32 dimensions, and 2,000,000 row-by-dimension checks |
+| `bin` | `maxbins` 1 to 50,000, `base` 2 to 1,000, and a finite positive `step` |
+| Scale bin boundaries | 50,000 |
+| `density` and `kde` | Literal `steps`, `minsteps`, and `maxsteps` from 1 to 50,000 |
+| Axis `tickCount` and color scheme counts | 50,000. A signal-valued `tickCount` in raw Vega is rejected |
+| Explicit palettes in color-vision checks | 128 colors |
 
-A spec over a limit gets a `cantTell` `spec/incomplete-evaluation` notice, not a pass.
+XVX rejects these constructs whatever their size:
+
+| Construct | Rejected values |
+| --- | --- |
+| Transforms | `force`, `wordcloud`, `contour`, `kde2d`, `isocontour`, and `graticule` with custom parameters |
+| Expression functions | `timeSequence`, `utcSequence`, and `range` with a numeric first argument |
+| Data formats | Everything except an omitted or literal `json`, `topojson`, or `treejson`. The `csv`, `tsv`, and `dsv` parsers compile code from the header row, so those formats and a signal-valued `format.type` are never read |
+
+A spec that is over a limit or uses a rejected construct gets a `cantTell` `spec/incomplete-evaluation` notice, not a pass.
 
 ## Jupyter notebooks
 
@@ -50,7 +63,14 @@ Each output goes to one engine with the isolation described above: Vega-Lite and
 | Figure outputs, including raster images | 200 |
 | Extracted payload | 8 MiB per output |
 
-Exceeding a limit, a different `nbformat`, or an invalid notebook exits `3`. These decoding errors do not echo notebook content. Each rendered output has its own 15-second timeout, so a notebook with many slow outputs can still take minutes.
+Each failure exits `3`:
+
+- An oversized notebook, a different `nbformat`, or an invalid cell fails the whole notebook. XVX stops at the 201st figure output without reading the rest.
+- A malformed output, or one over the payload limit, fails only that output.
+
+Error messages on stderr and in SARIF `invocations` do not repeat rejected notebook or spec content. For a Vega-Lite compiler error, XVX prints only a known error category.
+
+Each rendered output has its own 15-second timeout, so a notebook with many slow outputs can still take minutes.
 
 ## Caller-owned page audits
 
@@ -68,14 +88,14 @@ On a caller-owned `Page` or `Frame`, XVX only:
 
 - injects `axe-core` and restores any preloaded `window.axe` on the audited frame, which is the main frame of a `Page`. Child frames of a `Page` are not restored;
 - runs read-only DOM queries. With `rootSelector`, it reports only content inside the matching elements but still reads their ancestors to resolve backgrounds;
-- stops waiting after 15 seconds and rejects with `RenderLintError`. The timeout does not close the page or stop its scripts.
+- stops waiting after 15 seconds, spends up to 1 more second trying to restore the caller's `window.axe`, and rejects with `RenderLintError`. If the page stays blocked, `window.axe` may not be restored. The timeout does not close the page or stop its scripts.
 
 XVX never navigates, reroutes, or closes the caller's page. When you audit a `Page` with child frames, `axe-core` briefly opens and closes a blank page in the same context to merge results.
 
 When you audit a `Frame`, XVX runs `axe-core` directly inside that frame's document, whatever its origin, and opens no extra page:
 
 - The parent and sibling frames are not audited.
-- Frames nested in the audited frame are not entered. Each one in scope is reported as a `cantTell` `a11y/frame-tested` notice, so audit it separately.
-- A frame that is detached, has no rendered size, or cannot run scripts (sandboxed without `allow-scripts`) rejects with `RenderLintError`.
+- Frames nested in the audited frame are not entered. Each visible one in scope that is exposed to `axe-core` is reported as a `cantTell` `a11y/frame-tested` notice, so audit it separately. Nested frames with `aria-hidden="true"` are skipped without a notice.
+- A frame that is detached, has no rendered size, or cannot run scripts (sandboxed without `allow-scripts`) rejects with `RenderLintError`. A frame has no rendered size when its own iframe, or any iframe around it, is hidden or collapsed.
 
 The audit runs in the page's own JavaScript context, so a hostile page can interfere with its result. Do not use a clean result from an untrusted page as a security decision.

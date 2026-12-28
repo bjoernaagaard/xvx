@@ -8,7 +8,9 @@ Layer 1 declarative figure specification linter for Vega-Lite and raw Vega v5/v6
 - `src/raw-rules.ts`: `createRulesetFunction` checks for raw Vega palettes and opposing axes, limited to real group scopes.
 - `src/spec-source.ts`: `detectSpecKind` (recognizes explicit `$schema` URLs only) and raw Vega source preparation.
 - `src/mark-encoding.ts`: schemas and classification for compiled and raw mark encodings.
-- `src/evaluation-limits.ts`: `vega-interpreter` wrapper that budgets expression work and rejects expansive operators before a `View` is built.
+- `src/bar-channels.ts`: bar endpoint and scale-origin checks that decide whether a mark encodes magnitude from a baseline.
+- `src/evaluation-limits.ts`: `vega-interpreter` wrapper that budgets expression work, plus the operator, format, and count limits checked before a `View` is built.
+- `src/offline-view.ts`: `View` subclass that budgets parsed rows, `cross` products, and scale bins from resolved parameters while Vega runs. Create every `View` through it.
 - `src/spectral-functions.ts`: native Spectral `createRulesetFunction` checks using JSON Schema `input` validation and returning exact JSON paths for line/column diagnostics.
 - `src/dataset-lineage.ts`: per-dataset `bin`, `stack`, `lookup`, and external-URL lineage tracking across Vega dataset chains and scale domains.
 - `src/compiled-marks.ts`: compiled Vega mark/scale/projection classification across nested groups and facets.

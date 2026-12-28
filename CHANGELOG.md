@@ -10,13 +10,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - **Static Jupyter notebooks (`xvx-lint`):**
   - `xvx check report.ipynb` and `--input-format ipynb` check the saved outputs of `nbformat` 4 notebooks without executing cells. Each output is checked as its first available type: Vega-Lite, Vega, SVG, then HTML. Raster-only outputs get a `cantTell` `render/uninspectable-figure` notice without starting Chrome.
-  - Diagnostics point to `<notebook>#cell=<n>&output=<n>` (0-based). One failing output exits `3` without discarding results from the others.
+  - Diagnostics point to `<notebook>#cell=<n>&output=<n>` (0-based). One failing or malformed output exits `3` without discarding results from the others.
   - Notebooks are limited to 16 MiB, 10,000 cells, 200 figure outputs, and 8 MiB per output.
 - **Raw Vega v5 and v6 (`@xvx/spec`, `xvx-lint`):**
   - `xvx check` accepts `.vg.json`, `.json` with a Vega v5 or v6 `$schema`, and `--input-format vg.json`. Other `.json` files are still checked as Vega-Lite.
   - Specs are validated against the bundled Vega 6 schema, then checked for bar baselines, pie cardinality, palettes, dual axes, and map projections.
 - **Frame-scoped audits (`@xvx/render`, `xvx-lint/playwright`):**
-  - `checkPage`, `checkFigure`, and `lintRenderedPage` accept a Playwright `Page` or `Frame`, including cross-origin and strict-CSP frames. Nested frames are reported as `cantTell` `a11y/frame-tested` notices.
+  - `checkPage`, `checkFigure`, and `lintRenderedPage` accept a Playwright `Page` or `Frame`, including cross-origin and strict-CSP frames. Visible nested frames exposed to `axe-core` are reported as `cantTell` `a11y/frame-tested` notices.
 - **Recipes (`docs/RECIPES.md`):** Vitest Browser Mode, `@storybook/addon-vitest`, raw Vega, and Jupyter notebooks.
 
 ### Changed
@@ -26,6 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Security
 
 - Vega and Vega-Lite expressions are now interpreted from their AST with `vega-interpreter` instead of compiled with `new Function`. Specs that exceed the evaluation limits get a `cantTell` `spec/incomplete-evaluation` notice.
+- Errors on stderr and in SARIF `invocations` no longer repeat rejected Vega-Lite content.
 
 ## [0.2.0] - 2026-12-28
 
