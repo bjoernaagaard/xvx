@@ -34,7 +34,6 @@
         "@stoplight/spectral-parsers": "1.0.5",
         "@stoplight/spectral-ref-resolver": "1.0.5",
         "axe-core": "4.14.1",
-        "playwright": "1.66.1",
       },
       "devDependencies": {
         "@effect/platform-bun": "catalog:",
@@ -42,6 +41,10 @@
         "@xvx/render": "workspace:*",
         "@xvx/spec": "workspace:*",
         "effect": "catalog:",
+        "playwright": "1.66.1",
+      },
+      "peerDependencies": {
+        "playwright": ">=1.60.0 <2.0.0",
       },
     },
     "packages/core": {
