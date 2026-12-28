@@ -10,10 +10,33 @@ const bundled = path.join(import.meta.dir, "../../dist/index.js");
 const source = path.join(import.meta.dir, "../index.ts");
 const diagnostics = Schema.fromJsonString(Schema.Array(diagnosticSchema));
 
+const sarifFailuresSchema = Schema.fromJsonString(
+  Schema.Struct({
+    runs: Schema.Array(
+      Schema.Struct({
+        invocations: Schema.Array(
+          Schema.Struct({
+            executionSuccessful: Schema.Boolean,
+            toolExecutionNotifications: Schema.Array(
+              Schema.Struct({
+                level: Schema.String,
+                message: Schema.Struct({ text: Schema.String }),
+              })
+            ),
+          })
+        ),
+        results: Schema.Array(Schema.Struct({ ruleId: Schema.String })),
+      })
+    ),
+  })
+);
+
 let fixtureDir = "";
 let stdout: string;
 let stderr: string;
 let exitCode: number;
+let sarifStdout: string;
+let sarifExitCode: number;
 
 beforeAll(async () => {
   fixtureDir = await mkdtemp(path.join(tmpdir(), "xvx-cli-errors-"));
@@ -73,10 +96,22 @@ beforeAll(async () => {
     }
   );
 
-  [stdout, stderr, exitCode] = await Promise.all([
+  const sarifChild = Bun.spawn(
+    ["bun", entry, "check", "broken.json", "missing.json", "--format", "sarif"],
+    {
+      cwd: fixtureDir,
+      stderr: "pipe",
+      stdout: "pipe",
+      timeout: 15_000,
+    }
+  );
+
+  [stdout, stderr, exitCode, sarifStdout, sarifExitCode] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
     child.exited,
+    new Response(sarifChild.stdout).text(),
+    sarifChild.exited,
   ]);
 }, 30_000);
 
@@ -119,5 +154,22 @@ describe("xvx check input failures", () => {
       "invalid.json: Spec lint failed during compile: Invalid specification"
     );
     expect(stderr).not.toContain("private input");
+  });
+
+  test("records failed inputs in SARIF invocations", () => {
+    expect(sarifExitCode).toBe(3);
+
+    const log = Result.getOrThrow(
+      decodeLenientResult("cli.sarif.errors", sarifFailuresSchema)(sarifStdout)
+    );
+
+    const invocation = log.runs[0]?.invocations[0];
+    expect(invocation?.executionSuccessful).toBe(false);
+    expect(invocation?.toolExecutionNotifications).toHaveLength(2);
+    expect(
+      invocation?.toolExecutionNotifications.some((item) =>
+        item.message.text.includes("missing.json")
+      )
+    ).toBe(true);
   });
 });

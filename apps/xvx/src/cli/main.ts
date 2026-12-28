@@ -10,7 +10,12 @@ import { version } from "../../package.json" with { type: "json" };
 import { BatchFailedError } from "./batch-failed-error.ts";
 import { InputError, resolveInput, validateStdin } from "./input.ts";
 import { LintFailedError } from "./lint-failed-error.ts";
-import { printDiagnostics, printInputError, printRules } from "./output.ts";
+import {
+  formatInputError,
+  printDiagnostics,
+  printInputError,
+  printRules,
+} from "./output.ts";
 
 const wrapSvgAsHtml = (svg: string) =>
   Effect.gen(function* prepareSvg() {
@@ -95,6 +100,7 @@ const checkCommand = Command.make(
       yield* validateStdin(files, inputFormat, stdinFilename);
 
       const renderer = yield* Effect.cached(acquireRenderer);
+      const executionErrors: string[] = [];
 
       const [results, failures] = yield* Effect.scoped(
         Effect.partition(files, (file) => {
@@ -114,7 +120,11 @@ const checkCommand = Command.make(
 
             return yield* render(html, input.uri);
           }).pipe(
-            Effect.tapError((error) => printInputError(input.uri, error))
+            Effect.tapError((error) => {
+              executionErrors.push(formatInputError(input.uri, error));
+
+              return printInputError(input.uri, error);
+            })
           );
         })
       );
@@ -127,7 +137,13 @@ const checkCommand = Command.make(
         failures.length === 0 ||
         (batch && format !== "text")
       ) {
-        yield* printDiagnostics(diagnostics, format, version, batch);
+        yield* printDiagnostics(
+          diagnostics,
+          format,
+          version,
+          batch,
+          executionErrors
+        );
       }
 
       if (failures.length > 0) {

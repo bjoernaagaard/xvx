@@ -36,8 +36,8 @@ const describeCause = (cause: unknown) => {
   return line;
 };
 
-/** Prints one failure per input, including a readable cause without its stack. */
-export const printInputError = (uri: string, { cause, message }: Error) => {
+/** Formats one failure per input, including a readable cause without its stack. */
+export const formatInputError = (uri: string, { cause, message }: Error) => {
   const detail = describeCause(cause);
   const separator = message.endsWith(".") ? " " : ": ";
 
@@ -46,8 +46,12 @@ export const printInputError = (uri: string, { cause, message }: Error) => {
       ? `${message}${separator}${detail}`
       : message;
 
-  return Console.error(`${uri}: ${summary}`);
+  return `${uri}: ${summary}`;
 };
+
+/** Prints one failure per input, including a readable cause without its stack. */
+export const printInputError = (uri: string, error: Error) =>
+  Console.error(formatInputError(uri, error));
 
 const formatDiagnosticText = (item: Diagnostic, batch: boolean) => {
   const { line, path, selector, uri } = item.location;
@@ -73,10 +77,13 @@ export const printDiagnostics = (
   diagnostics: readonly Diagnostic[],
   format: "json" | "sarif" | "text",
   toolVersion: string,
-  batch: boolean
+  batch: boolean,
+  executionErrors: readonly string[] = []
 ) => {
   if (format === "sarif") {
-    return Console.log(JSON.stringify(toSarifLog(diagnostics, toolVersion)));
+    return Console.log(
+      JSON.stringify(toSarifLog(diagnostics, toolVersion, executionErrors))
+    );
   }
 
   if (format === "json") {
