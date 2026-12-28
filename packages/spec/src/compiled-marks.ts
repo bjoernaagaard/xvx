@@ -1,5 +1,5 @@
 import { Predicate, Schema } from "effect";
-import { array, sceneVisit } from "vega";
+import { array, extent, sceneVisit } from "vega";
 import type { Scene } from "vega";
 
 import { barScale, scaleOrigin } from "./bar-channels.ts";
@@ -58,7 +58,12 @@ const compiledMarkSchema = Schema.Struct({
 
 type CompiledMark = typeof compiledMarkSchema.Type;
 
+export const MAX_PIE_SLICES = 5;
+
 export interface RealizedPieMark {
+  readonly panelCount: number;
+  readonly failingPanelCount: number;
+  readonly unresolved: boolean;
   readonly blocked: boolean;
   readonly sliceCount: number | null;
 }
@@ -80,6 +85,7 @@ export interface CompiledTargets {
 
 export interface InheritedContext {
   readonly raw: boolean;
+  readonly blockedGroup: boolean;
   readonly localScales: ReadonlySet<string>;
   readonly scenes: readonly (Scene | undefined)[];
   readonly lineage: DatasetLineage;
@@ -321,18 +327,32 @@ const inspectArc = (
         )
       ))
   ) {
-    if (ctx.lineage.blockedDatasets.has(mark.from.data)) {
-      targets.pieMarks.push({ blocked: true, sliceCount: null });
+    const blocked =
+      ctx.lineage.blockedDatasets.has(mark.from.data) ||
+      (ctx.blockedGroup && ctx.scenes.length === 0);
 
+    if (!blocked && ctx.scenes.length === 0) {
       return;
     }
 
-    for (const scene of ctx.scenes) {
-      targets.pieMarks.push({
-        blocked: false,
-        sliceCount: scene?.items.length ?? null,
-      });
-    }
+    const split =
+      ctx.scenes.length > 1 && ctx.lineage.splitPies.has(mark.from.data);
+
+    const counts =
+      blocked || split
+        ? []
+        : ctx.scenes
+            .map((scene) => scene?.items.length)
+            .filter(Predicate.isNumber);
+
+    targets.pieMarks.push({
+      blocked,
+      unresolved: blocked || split || counts.length < ctx.scenes.length,
+      sliceCount: extent(counts)[1] ?? null,
+      panelCount: ctx.scenes.length,
+      failingPanelCount: counts.filter((count) => count > MAX_PIE_SLICES)
+        .length,
+    });
   }
 };
 
@@ -342,6 +362,7 @@ const childScenes = (
   index: number
 ) => {
   const scenes: (Scene | undefined)[] = [];
+  const name = mark.name === "" ? undefined : mark.name;
 
   if (mark.type !== "group" && mark.type !== "arc") {
     return scenes;
@@ -354,10 +375,14 @@ const childScenes = (
     }
 
     sceneVisit(group, (panel) => {
-      if ("items" in panel && !("marktype" in panel)) {
+      if (
+        "items" in panel &&
+        !("marktype" in panel) &&
+        panel.items.length > 0
+      ) {
         const child = panel.items[index];
         scenes.push(
-          child?.marktype === mark.type && child?.name === mark.name
+          child?.marktype === mark.type && child?.name === name
             ? child
             : undefined
         );
@@ -366,6 +391,17 @@ const childScenes = (
   }
 
   return scenes;
+};
+
+const isGroupBlocked = (mark: CompiledMark, inherited: InheritedContext) => {
+  const source = mark.from?.facet?.data ?? mark.from?.data;
+
+  return (
+    inherited.blockedGroup ||
+    (mark.type === "group" &&
+      source !== undefined &&
+      inherited.lineage.blockedDatasets.has(source))
+  );
 };
 
 const groupProjections = (mark: CompiledMark, inherited: InheritedContext) => {
@@ -416,27 +452,21 @@ export const collectCompiledTargets = (
 
     const projections = groupProjections(rawMark, inherited);
 
-    const groupDatasets =
-      rawMark.from?.facet === undefined
-        ? rawMark.data
-        : [
-            {
-              name: rawMark.from.facet.name,
-              source: rawMark.from.facet.data,
-            },
-            ...(rawMark.data ?? []),
-          ];
-
-    const lineage = extendDatasetLineage(groupDatasets, inherited.lineage);
+    const lineage = extendDatasetLineage(
+      rawMark.data,
+      inherited.lineage,
+      rawMark.from?.facet
+    );
 
     const ctx: InheritedContext = {
+      blockedGroup: isGroupBlocked(rawMark, inherited),
       raw: inherited.raw,
       defaultProjection: inherited.defaultProjection,
       localScales: new Set([
         ...inherited.localScales,
         ...(rawMark.scales ?? []).map((scale) => scale.name),
       ]),
-      // Upstream: https://github.com/vega/vega/blob/main/packages/vega-parser/src/parsers/scope.js
+      // Gap: Vega places axes before user marks in scene order. https://github.com/vega/vega/blob/main/packages/vega-parser/src/parsers/scope.js
       scenes: childScenes(inherited, rawMark, axes.length + index),
       lineage,
       projections,

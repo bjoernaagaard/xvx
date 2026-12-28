@@ -78,6 +78,7 @@ export const XVX_SPECTRAL_RULESET: RulesetDefinition = {
 /** Uses Vega's bundled draft-07 schema without resolving input references. */
 export const VEGA_VALIDATION: RulesetDefinition = {
   rules: {
+    // Gap: Vega's schema types config as a bare object. https://github.com/vega/vega/blob/main/packages/vega-schema/src/schema.js
     "vega-config-scheme": {
       given: "$.config.range.*.scheme",
       resolved: false,

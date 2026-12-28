@@ -93,8 +93,7 @@ const readScaleDomainFromView = (view: View, scaleName: string) =>
     Effect.orElseSucceed(() => null)
   );
 
-// Gap: View.scenegraph() returns a Scenegraph wrapper, while the declared return type is Scene.
-// Upstream: https://github.com/vega/vega/blob/main/packages/vega-typings/types/runtime/index.d.ts
+// Gap: View.scenegraph() returns a Scenegraph wrapper, while the declared return type is Scene. https://github.com/vega/vega/blob/main/packages/vega-typings/types/runtime/index.d.ts
 const isGroupScene = (value: unknown): value is Scene =>
   Predicate.isObject(value) &&
   "marktype" in value &&
@@ -252,6 +251,7 @@ export const runVega = (compiled: Spec, raw: boolean) =>
           raw,
           lineage: rootLineage,
           scenes: [sceneRoot(view)],
+          blockedGroup: false,
           localScales: new Set(),
           defaultProjection,
           projections: rootProjections,

@@ -1,11 +1,12 @@
-import { Document, Spectral } from "@stoplight/spectral-core";
-import type { IRuleResult, RulesetDefinition } from "@stoplight/spectral-core";
+import { Document, Ruleset, Spectral } from "@stoplight/spectral-core";
+import type { IRuleResult } from "@stoplight/spectral-core";
 import { Json } from "@stoplight/spectral-parsers";
 import { Resolver } from "@stoplight/spectral-ref-resolver";
 import { formatRuleCitations, getRuleMetadata } from "@xvx/core";
 import type { Diagnostic, DiagnosticSeverity } from "@xvx/core";
 import { Effect, Result } from "effect";
 
+import { MAX_PIE_SLICES } from "./compiled-marks.ts";
 import { isGroupPath } from "./raw-rules.ts";
 import {
   VEGA_RULESET,
@@ -17,27 +18,26 @@ import { prepareVegaSource } from "./spec-source.ts";
 import { evaluateVegaSpec, runVega } from "./vega-eval.ts";
 import type { EvaluatedVegaSpec } from "./vega-eval.ts";
 
-const MAX_PIE_SLICES = 5;
+const liteChecks = new Ruleset(XVX_SPECTRAL_RULESET);
+const vegaValidation = new Ruleset(VEGA_VALIDATION);
+const vegaChecks = new Ruleset(VEGA_RULESET);
 
-const configureSpectral = (ruleset: RulesetDefinition) => {
-  const spectral = new Spectral({ resolver: new Resolver({ resolvers: {} }) });
-  spectral.setRuleset(ruleset);
-
-  return spectral;
-};
-
-const liteChecks = configureSpectral(XVX_SPECTRAL_RULESET);
-const vegaValidation = configureSpectral(VEGA_VALIDATION);
-const vegaChecks = configureSpectral(VEGA_RULESET);
-
-const runSpectral = (source: string, uri: string, spectral: Spectral) =>
+const runSpectral = (source: string, uri: string, ruleset: Ruleset) =>
   Effect.tryPromise({
     catch: () =>
       new SpecLintError({
         cause: "Unable to inspect specification",
         stage: "spectral",
       }),
-    try: async () => await spectral.run(new Document(source, Json, uri)),
+    try: async () => {
+      const spectral = new Spectral({
+        resolver: new Resolver({ resolvers: {} }),
+      });
+
+      spectral.setRuleset(ruleset);
+
+      return await spectral.run(new Document(source, Json, uri));
+    },
   });
 
 const mapSpectralSeverity = (severity: number) => {
@@ -166,7 +166,7 @@ const checkPieCardinality = (evaluated: EvaluatedVegaSpec, uri: string) => {
   const diagnostics: Diagnostic[] = [];
 
   for (const pie of evaluated.pieMarks) {
-    if (pie.sliceCount === null) {
+    if (pie.unresolved) {
       diagnostics.push({
         citation: formatRuleCitations(ruleId),
         fix: pie.blocked
@@ -183,17 +183,19 @@ const checkPieCardinality = (evaluated: EvaluatedVegaSpec, uri: string) => {
           meta?.expectation ??
           "Part-to-whole arc charts become hard to compare beyond five categories.",
       });
-      continue;
     }
 
-    if (pie.sliceCount > MAX_PIE_SLICES) {
+    if (pie.failingPanelCount > 0) {
       diagnostics.push({
         citation: formatRuleCitations(ruleId),
         fix:
           meta?.remediation ??
           "Use a sorted horizontal bar chart for more than five categories, or group minor categories into an explicit 'Other' slice.",
         location: { path: "data.values", uri },
-        message: `Pie/donut arc chart renders ${pie.sliceCount} slices (XVX default maximum ${MAX_PIE_SLICES}).`,
+        message:
+          pie.panelCount > 1
+            ? `Pie/donut arc chart exceeds ${MAX_PIE_SLICES} slices in ${pie.failingPanelCount} of ${pie.panelCount} panels (maximum ${pie.sliceCount} slices).`
+            : `Pie/donut arc chart renders ${pie.sliceCount} slices (XVX default maximum ${MAX_PIE_SLICES}).`,
         outcome: "failed",
         ruleId,
         severity: meta?.defaultSeverity ?? "warning",

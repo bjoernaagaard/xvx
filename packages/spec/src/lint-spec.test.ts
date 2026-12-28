@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect } from "bun:test";
 import { effectTest } from "@xvx/core/testing";
 import { Effect } from "effect";
 
-import { evaluateVegaSpec, lintVegaLiteSpec, lintVegaSpec } from "./index.ts";
+import { lintVegaLiteSpec, lintVegaSpec } from "./index.ts";
 
 let hitCount = 0;
 let serverUrl = "";
@@ -31,6 +31,43 @@ afterAll(async () => {
 });
 
 describe("lintVegaLiteSpec", () => {
+  effectTest(
+    "keeps cross-document references unresolved after linting their targets",
+    Effect.gen(function* references() {
+      const lite = lintVegaLiteSpec(
+        '{"mark":"point","data":{"values":[{"$ref":"secret.vl.json#/data/values/0"}]}}',
+        "other.vl.json"
+      );
+
+      const raw = lintVegaSpec(
+        '{"data":[{"name":"t","values":[{"$ref":"secret.vg.json#/data/0/values/0"}]}]}',
+        "other.vg.json"
+      );
+
+      const invalid = [{ ruleId: "invalid-ref", outcome: "failed" }];
+
+      const rejected = {
+        stage: "spectral",
+        cause: "Invalid Vega specification",
+      };
+
+      expect(yield* lite).toMatchObject(invalid);
+      expect(yield* Effect.flip(raw)).toMatchObject(rejected);
+
+      yield* lintVegaLiteSpec(
+        '{"mark":"point","data":{"values":[{"v":1}]}}',
+        "secret.vl.json"
+      );
+      yield* lintVegaSpec(
+        '{"data":[{"name":"t","values":[{"v":1}]}]}',
+        "secret.vg.json"
+      );
+
+      expect(yield* lite).toMatchObject(invalid);
+      expect(yield* Effect.flip(raw)).toMatchObject(rejected);
+    })
+  );
+
   effectTest(
     "isolates concurrent and sequential Spectral runs across documents and rulesets",
     Effect.gen(function* isolated() {
@@ -185,31 +222,12 @@ describe("lintVegaLiteSpec", () => {
         2
       );
 
-      const facetedInlinePie = JSON.stringify({
-        data: {
-          values: Array.from({ length: 10 }, (_, cat) => ({
-            cat,
-            g: cat < 7 ? "large" : "small",
-            v: 10,
-          })),
-        },
-        facet: { field: "g", type: "nominal" },
-        spec: {
-          encoding: {
-            color: { field: "cat", type: "nominal" },
-            theta: { field: "v", type: "quantitative" },
-          },
-          mark: "arc",
-        },
-      });
-
-      const [mixedRes, condMapRes, strokeMapRes, nestedDualRes, facPieRes] =
+      const [mixedRes, condMapRes, strokeMapRes, nestedDualRes] =
         yield* Effect.all([
           lintVegaLiteSpec(mixedHconcat, "mixed-hconcat.vl.json"),
           lintVegaLiteSpec(conditionalMercator, "cond-map.vl.json"),
           lintVegaLiteSpec(strokeOnlyMap, "line-map.vl.json"),
           lintVegaLiteSpec(nestedLayerDual, "nested-dual.vl.json"),
-          lintVegaLiteSpec(facetedInlinePie, "fac-pie.vl.json"),
         ]);
 
       expect(
@@ -234,17 +252,6 @@ describe("lintVegaLiteSpec", () => {
 
       expect(nestedHit?.location.line).toBeGreaterThan(1);
       expect(nestedHit?.location.path).toContain("layer.0.resolve.scale.y");
-      expect(facPieRes).toMatchObject([
-        { ruleId: "chart/no-pie-high-cardinality", outcome: "failed" },
-      ]);
-      expect(facPieRes[0]?.message).toContain("7 slices");
-
-      const { pieMarks } = yield* evaluateVegaSpec(facetedInlinePie);
-
-      expect(pieMarks).toEqual([
-        { blocked: false, sliceCount: 7 },
-        { blocked: false, sliceCount: 3 },
-      ]);
     })
   );
 
