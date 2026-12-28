@@ -229,6 +229,12 @@ const chokepointPlants: readonly PackagePlant[] = [
   {
     ...EXTERNAL,
     file: "apps/xvx/src/playwright.ts",
+    source: `export { BunRuntime } from "@effect/platform-bun";
+`,
+  },
+  {
+    ...EXTERNAL,
+    file: "apps/xvx/src/playwright.ts",
     source: `export { readFile } from "node:fs";
 `,
   },

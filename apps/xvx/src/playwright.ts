@@ -1,7 +1,7 @@
 import { filterDiagnosticsByProfile } from "@xvx/core";
 import type { Diagnostic } from "@xvx/core";
 import { lintRenderedPage } from "@xvx/render";
-import { Effect } from "effect";
+import { Effect, Predicate } from "effect";
 import type { Page } from "playwright";
 
 /** Options for auditing one figure container on a caller-owned page. */
@@ -61,5 +61,5 @@ export const checkFigure = async (
 ) =>
   (await runAudit(page, {
     ...options,
-    rootSelector,
+    rootSelector: Predicate.isString(rootSelector) ? rootSelector : "",
   })) satisfies readonly Diagnostic[];

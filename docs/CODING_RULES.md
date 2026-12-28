@@ -34,7 +34,7 @@ These rules apply to the whole repository. Code paths below are relative to the 
 - **Pure vs. effectful:** color math, geometry, SARIF serialization, rule catalog lookup, and profile filtering are pure synchronous functions. Code touching files, Vega async execution, Spectral async execution, or Playwright returns an `Effect`.
 - **Errors:** one `Data.TaggedError` class per file next to its owner, with `_tag` equal to the class name (never `extends Error`).
 - **Decoding:** only `packages/core/src/schema/decode.ts` calls Schema decoders (`decodeStrict`, `decodeLenient`, `*Result`).
-- **Runtime edges:** `runMain` is allowed only in `apps/xvx/src/index.ts`; `runPromise` is allowed only in `packages/core/src/testing/effect-test.ts`. Everything else returns an `Effect`.
+- **Runtime edges:** `runMain` is allowed only in `apps/xvx/src/index.ts`; `runPromise` is allowed only in `apps/xvx/src/playwright.ts` and `packages/core/src/testing/effect-test.ts`. Everything else returns an `Effect`.
 - **Time and concurrency:** use `Clock`, `Effect.sleep`, `Effect.timeoutOrElse`, `Effect.forEach`, and `Effect.all`. `Date.now`, `AbortSignal.timeout`, and `Promise.all`/`Promise.race` are banned in production code.
 - **Network and subprocesses:** `fetch`, `Bun.fetch`, `Bun.$`, `Bun.spawn`, `node:child_process`, and `ChildProcess.make` are banned in production code.
 

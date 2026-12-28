@@ -96,6 +96,7 @@ jobs:
             assert.deepEqual(summarize(await checkFigure(page, "#pale")), contrast);
             assert.deepEqual(summarize(await checkPage(page)), contrast);
             await assert.rejects(checkFigure(page, "#missing"), { _tag: "RenderLintError" });
+            await assert.rejects(checkFigure(page), { _tag: "RenderLintError" });
           } finally {
             await browser.close();
           }

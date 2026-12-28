@@ -22,7 +22,7 @@ bun run verify
 2. `bun lint --deny-warnings` (native Oxlint + type-aware via `ultracite/oxlint/core`, `anti-slop`, `@interfere/landmines`, and XVX package-graph policy)
 3. `bun check -b` (native Bun TypeScript checker across every workspace project)
 4. `bunx --bun effect-tsgo tsc -b --force` (strict Effect 4.2.2 diagnostics)
-5. `bun run verify:build` (bundles `apps/xvx/dist/index.js`)
+5. `bun run verify:build` (bundles `apps/xvx/dist/index.js`, `apps/xvx/dist/playwright.js`, and `apps/xvx/dist/playwright.d.ts`)
 6. `bun test --parallel=8 --isolate=modules --timeout=30000` (unit, integration, and toolchain regression suites)
 
 To format and apply safe lint fixes:

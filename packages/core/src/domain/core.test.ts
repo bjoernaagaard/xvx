@@ -104,5 +104,22 @@ describe("core perceptual, geometric, schema, and SARIF checks", () => {
     expect(results[0]?.level).toBe("error");
     expect(results[1]?.kind).toBe("review");
     expect(results[1]?.level).toBe("none");
+    expect(log.runs[0]?.invocations).toBeUndefined();
+
+    const failedLog = toSarifLog([], "0.1.0", [
+      "missing.svg: Could not read figure input.",
+    ]);
+
+    expect(failedLog.runs[0]?.invocations).toEqual([
+      {
+        executionSuccessful: false,
+        toolExecutionNotifications: [
+          {
+            level: "error",
+            message: { text: "missing.svg: Could not read figure input." },
+          },
+        ],
+      },
+    ]);
   });
 });
