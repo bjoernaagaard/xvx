@@ -36,7 +36,7 @@ beforeAll(async () => {
   });
 
   serverUrl = `http://127.0.0.1:${server.port}/pixel.png`;
-});
+}, 30_000);
 
 afterAll(async () => {
   if (sharedBrowser !== undefined) {

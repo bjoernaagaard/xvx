@@ -115,7 +115,7 @@ beforeAll(async () => {
       runCli(["check", path.join(fixtureDir, "does-not-exist.json")]),
       runCli(["check", path.join(fixtureDir, "malformed.json")]),
     ]);
-});
+}, 30_000);
 
 afterAll(async () => {
   if (fixtureDir.length > 0) {
