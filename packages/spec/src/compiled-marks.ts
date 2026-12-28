@@ -1,4 +1,3 @@
-import { isTransparentColor } from "@xvx/core";
 import { Predicate, Schema } from "effect";
 
 import {
@@ -8,44 +7,25 @@ import {
   scaleTypeSchema,
 } from "./dataset-lineage.ts";
 import type { DatasetLineage } from "./dataset-lineage.ts";
+import {
+  channelsSchema,
+  endpointObjectSchema,
+  hasGeoAreaEncoding,
+  toRuleArray,
+} from "./mark-encoding.ts";
+import type { EndpointObject, ProductionRule } from "./mark-encoding.ts";
 
 const projectionSchema = Schema.Struct({
   name: Schema.String,
   type: Schema.optional(Schema.String),
 });
 
-const endpointObjectSchema = Schema.Struct({
-  field: Schema.optional(
-    Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.Unknown)])
-  ),
-  group: Schema.optional(Schema.String),
-  scale: Schema.optional(Schema.String),
-  signal: Schema.optional(Schema.String),
-  test: Schema.optional(Schema.String),
-  value: Schema.optional(Schema.Unknown),
-});
-
-const productionRuleSchema = Schema.Union([
-  endpointObjectSchema,
-  Schema.Array(endpointObjectSchema),
-]);
-
 const compiledMarkSchema = Schema.Struct({
   data: Schema.optional(Schema.Array(dataSetSchema)),
   encode: Schema.optional(
     Schema.Struct({
-      update: Schema.optional(
-        Schema.Struct({
-          fill: Schema.optional(productionRuleSchema),
-          fillOpacity: Schema.optional(productionRuleSchema),
-          opacity: Schema.optional(productionRuleSchema),
-          stroke: Schema.optional(productionRuleSchema),
-          x: Schema.optional(productionRuleSchema),
-          x2: Schema.optional(productionRuleSchema),
-          y: Schema.optional(productionRuleSchema),
-          y2: Schema.optional(productionRuleSchema),
-        })
-      ),
+      enter: Schema.optional(channelsSchema),
+      update: Schema.optional(channelsSchema),
     })
   ),
   from: Schema.optional(
@@ -79,18 +59,16 @@ const compiledMarkSchema = Schema.Struct({
 
 type CompiledMark = typeof compiledMarkSchema.Type;
 
-type EndpointObject = typeof endpointObjectSchema.Type;
-
-type ProductionRule = typeof productionRuleSchema.Type;
-
 export interface CompiledTargets {
   readonly arcMarks: {
     readonly blocked: boolean;
+    readonly local: boolean;
     readonly dataName: string;
   }[];
   readonly bars: {
     readonly axis: "x" | "y";
     readonly blocked: boolean;
+    readonly local: boolean;
     readonly scaleName: string;
   }[];
   hasMercatorChoropleth: boolean;
@@ -100,20 +78,16 @@ export interface CompiledTargets {
 }
 
 export interface InheritedContext {
+  readonly raw: boolean;
+  readonly localScales: ReadonlySet<string>;
+  readonly localData: ReadonlySet<string>;
   readonly lineage: DatasetLineage;
   readonly projections: ReadonlyMap<string, string>;
   readonly scaleDatasets: ReadonlyMap<string, ReadonlySet<string>>;
   readonly scales: ReadonlyMap<string, string>;
 }
 
-const NON_LINEAR_SCALES = new Set([
-  "band",
-  "log",
-  "ordinal",
-  "point",
-  "time",
-  "utc",
-]);
+const MAGNITUDE_SCALES = new Set(["linear", "pow", "sqrt", "symlog"]);
 
 const QUANTITATIVE_SCALES = new Set(["linear", "log", "pow", "sqrt", "symlog"]);
 
@@ -122,18 +96,6 @@ const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 
 const hasStyle = (style: CompiledMark["style"], name: string) =>
   Predicate.isString(style) ? style === name : (style?.includes(name) ?? false);
-
-const toRuleArray = (rule: ProductionRule | undefined) => {
-  if (rule === undefined) {
-    return [] satisfies readonly EndpointObject[];
-  }
-
-  if (Schema.is(endpointObjectSchema)(rule)) {
-    return [rule] satisfies readonly EndpointObject[];
-  }
-
-  return rule satisfies readonly EndpointObject[];
-};
 
 const firstEndpoint = (rule: ProductionRule | undefined) => {
   const [first] = toRuleArray(rule);
@@ -144,45 +106,43 @@ const firstEndpoint = (rule: ProductionRule | undefined) => {
 const extractFieldName = (field: EndpointObject["field"]) =>
   Predicate.isString(field) ? field : undefined;
 
-const isMagnitudeChannel = (
-  primary: EndpointObject | undefined,
-  secondary: EndpointObject | undefined,
-  binFields: ReadonlySet<string>,
-  stackFields: ReadonlySet<string>
+const isBaseline = (anchor: EndpointObject, extent: string, raw: boolean) =>
+  anchor.value === 0 ||
+  (anchor.scale !== undefined && Predicate.isNumber(anchor.value)) ||
+  anchor.group === extent ||
+  anchor.signal === extent ||
+  (!raw && (anchor.signal !== undefined || anchor.value !== undefined));
+
+const magnitudeScale = (
+  measure: EndpointObject,
+  anchor: EndpointObject,
+  stacks: ReadonlySet<string>,
+  raw: boolean,
+  extent: string
 ) => {
-  if (primary?.scale === undefined || secondary === undefined) {
-    return false;
-  }
-
-  const primaryField = extractFieldName(primary.field);
-  const secondaryField = extractFieldName(secondary.field);
-
   if (
-    (primaryField !== undefined && binFields.has(primaryField)) ||
-    (secondaryField !== undefined && binFields.has(secondaryField))
+    measure.scale === undefined ||
+    !Predicate.isString(measure.field) ||
+    measure.test !== undefined ||
+    anchor.test !== undefined ||
+    (anchor.scale !== undefined && anchor.scale !== measure.scale)
   ) {
-    return false;
+    return null;
   }
 
-  if (secondary.value === 0) {
-    return true;
+  if (Predicate.isString(anchor.field)) {
+    return stacks.has(measure.field) &&
+      stacks.has(anchor.field) &&
+      measure.field !== anchor.field
+      ? measure.scale
+      : undefined;
   }
 
-  if (
-    primaryField !== undefined &&
-    secondaryField !== undefined &&
-    stackFields.has(primaryField) &&
-    stackFields.has(secondaryField)
-  ) {
-    return true;
+  if (Predicate.isObject(anchor.field)) {
+    return anchor.field["group"] === extent ? measure.scale : undefined;
   }
 
-  return (
-    secondary.field === undefined &&
-    (secondary.group !== undefined ||
-      secondary.signal !== undefined ||
-      secondary.value !== undefined)
-  );
+  return isBaseline(anchor, extent, raw) ? measure.scale : null;
 };
 
 const isScaleBlocked = (
@@ -219,104 +179,79 @@ const inspectBarMark = (
 ) => {
   const update = decoded.encode?.update;
 
-  if (decoded.type !== "rect" || !hasStyle(decoded.style, "bar") || !update) {
+  if (
+    decoded.type !== "rect" ||
+    (!ctx.raw && !hasStyle(decoded.style, "bar")) ||
+    !update
+  ) {
     return;
   }
 
   const dataName = decoded.from?.data;
 
-  const bins =
-    dataName === undefined
-      ? EMPTY_STRING_SET
-      : (ctx.lineage.binFields.get(dataName) ?? EMPTY_STRING_SET);
+  if (dataName === undefined) {
+    return;
+  }
 
-  const stacks =
-    dataName === undefined
-      ? EMPTY_STRING_SET
-      : (ctx.lineage.stackFields.get(dataName) ?? EMPTY_STRING_SET);
-
-  const yPrimary = firstEndpoint(update.y);
-  const ySecondary = firstEndpoint(update.y2);
-  const xPrimary = firstEndpoint(update.x);
-  const xSecondary = firstEndpoint(update.x2);
+  const bins = ctx.lineage.binFields.get(dataName) ?? EMPTY_STRING_SET;
+  const stacks = ctx.lineage.stackFields.get(dataName) ?? EMPTY_STRING_SET;
+  const endpoints = [update.x, update.x2, update.y, update.y2];
 
   if (
-    isMagnitudeChannel(yPrimary, ySecondary, bins, stacks) &&
-    yPrimary?.scale !== undefined
+    endpoints.some((rule) =>
+      toRuleArray(rule).some((entry) =>
+        bins.has(extractFieldName(entry.field) ?? "")
+      )
+    ) ||
+    (ctx.raw &&
+      toRuleArray(update.fillOpacity).some(
+        (entry) => entry.signal !== undefined
+      ))
   ) {
-    const scaleType = ctx.scales.get(yPrimary.scale) ?? "linear";
-
-    if (!NON_LINEAR_SCALES.has(scaleType)) {
-      targets.bars.push({
-        axis: "y",
-        blocked: isScaleBlocked(yPrimary.scale, dataName, ctx),
-        scaleName: yPrimary.scale,
-      });
-    }
-  } else if (
-    isMagnitudeChannel(xPrimary, xSecondary, bins, stacks) &&
-    xPrimary?.scale !== undefined
-  ) {
-    const scaleType = ctx.scales.get(xPrimary.scale) ?? "linear";
-
-    if (!NON_LINEAR_SCALES.has(scaleType)) {
-      targets.bars.push({
-        axis: "x",
-        blocked: isScaleBlocked(xPrimary.scale, dataName, ctx),
-        scaleName: xPrimary.scale,
-      });
-    }
+    return;
   }
+
+  inspectAxes(update, ctx, targets, stacks, dataName);
 };
 
-const hasDataEncoding = (rules: readonly EndpointObject[]) =>
-  rules.some(
-    (entry) =>
-      entry.scale !== undefined ||
-      entry.field !== undefined ||
-      entry.test !== undefined
-  );
-
-const isTransparentFillRule = (entry: EndpointObject) =>
-  !hasDataEncoding([entry]) &&
-  (entry.value === null ||
-    (Predicate.isString(entry.value) && isTransparentColor(entry.value)));
-
-const isTransparentFill = (
-  fillRules: readonly EndpointObject[],
-  fillOpacityRules: readonly EndpointObject[],
-  strokeRules: readonly EndpointObject[]
+const inspectAxes = (
+  update: typeof channelsSchema.Type,
+  ctx: InheritedContext,
+  targets: CompiledTargets,
+  stacks: ReadonlySet<string>,
+  dataName: string
 ) => {
-  if (fillRules.length > 0 && fillRules.every(isTransparentFillRule)) {
-    return true;
+  for (const axis of ["y", "x"] as const) {
+    const first = update[axis];
+    const second = axis === "y" ? update.y2 : update.x2;
+
+    if (
+      !Schema.is(endpointObjectSchema)(first) ||
+      !Schema.is(endpointObjectSchema)(second)
+    ) {
+      continue;
+    }
+
+    const extent = axis === "y" ? "height" : "width";
+
+    const scaleName =
+      magnitudeScale(first, second, stacks, ctx.raw, extent) ??
+      magnitudeScale(second, first, stacks, ctx.raw, extent);
+
+    if (
+      Predicate.isString(scaleName) &&
+      MAGNITUDE_SCALES.has(ctx.scales.get(scaleName) ?? "")
+    ) {
+      targets.bars.push({
+        axis,
+        blocked: isScaleBlocked(scaleName, dataName, ctx),
+        local: ctx.localScales.has(scaleName),
+        scaleName,
+      });
+
+      return;
+    }
   }
-
-  if (fillRules.length === 0 && strokeRules.length > 0) {
-    return true;
-  }
-
-  return (
-    fillOpacityRules.length > 0 &&
-    fillOpacityRules.every(
-      (entry) => !hasDataEncoding([entry]) && entry.value === 0
-    )
-  );
-};
-
-const hasGeoAreaEncoding = (
-  update: NonNullable<CompiledMark["encode"]>["update"]
-) => {
-  const fillRules = toRuleArray(update?.fill);
-  const fillOpacityRules = toRuleArray(update?.fillOpacity);
-  const opacityRules = toRuleArray(update?.opacity);
-  const strokeRules = toRuleArray(update?.stroke);
-
-  return (
-    hasDataEncoding(fillRules) ||
-    hasDataEncoding(fillOpacityRules) ||
-    (!isTransparentFill(fillRules, fillOpacityRules, strokeRules) &&
-      hasDataEncoding(opacityRules))
-  );
 };
 
 const inspectChoroplethMark = (
@@ -333,7 +268,8 @@ const inspectChoroplethMark = (
   );
 
   const isGeoMark =
-    hasStyle(decoded.style, "geoshape") || geoTransform !== undefined;
+    (!ctx.raw && hasStyle(decoded.style, "geoshape")) ||
+    geoTransform !== undefined;
 
   if (!isGeoMark) {
     return;
@@ -351,7 +287,17 @@ const inspectChoroplethMark = (
     targets.hasMercatorChoropleth = true;
   }
 
-  for (const fillEntry of toRuleArray(update?.fill)) {
+  const opacity = [update?.fillOpacity, update?.opacity].flatMap(toRuleArray);
+
+  if (
+    opacity.some(
+      (entry) => entry.scale === undefined && entry.field !== undefined
+    )
+  ) {
+    targets.hasQuantitativeChoropleth = true;
+  }
+
+  for (const fillEntry of [...toRuleArray(update?.fill), ...opacity]) {
     if (fillEntry.scale === undefined) {
       continue;
     }
@@ -373,8 +319,15 @@ const inspectVerticalTimeMark = (
     return;
   }
 
-  const xScale = firstEndpoint(decoded.encode?.update?.x)?.scale;
-  const yScale = firstEndpoint(decoded.encode?.update?.y)?.scale;
+  const x = firstEndpoint(decoded.encode?.update?.x);
+  const y = firstEndpoint(decoded.encode?.update?.y);
+
+  if (ctx.raw && (x?.field === undefined || y?.field === undefined)) {
+    return;
+  }
+
+  const xScale = x?.scale;
+  const yScale = y?.scale;
 
   if (xScale === undefined || yScale === undefined) {
     return;
@@ -385,6 +338,31 @@ const inspectVerticalTimeMark = (
 
   if (TEMPORAL_SCALES.has(yType) && QUANTITATIVE_SCALES.has(xType)) {
     targets.verticalTimeSeriesMarks.push(decoded.type);
+  }
+};
+
+const inspectArc = (
+  mark: CompiledMark,
+  update: typeof channelsSchema.Type,
+  ctx: InheritedContext,
+  targets: CompiledTargets
+) => {
+  if (
+    mark.type === "arc" &&
+    mark.from?.data !== undefined &&
+    (!ctx.raw ||
+      ctx.lineage.pieDatasets.has(mark.from.data) ||
+      [update.startAngle, update.endAngle].some((rule) =>
+        toRuleArray(rule).some(
+          (entry) => entry.field !== undefined || entry.signal !== undefined
+        )
+      ))
+  ) {
+    targets.arcMarks.push({
+      blocked: ctx.lineage.blockedDatasets.has(mark.from.data),
+      local: ctx.localData.has(mark.from.data),
+      dataName: mark.from.data,
+    });
   }
 };
 
@@ -422,7 +400,7 @@ export const collectCompiledTargets = (
 
     for (const proj of rawMark.projections ?? []) {
       if (proj.type !== undefined) {
-        projections.set(proj.name, proj.type);
+        projections.set(proj.name, proj.type.toLowerCase());
       }
     }
 
@@ -440,22 +418,28 @@ export const collectCompiledTargets = (
     const lineage = extendDatasetLineage(groupDatasets, inherited.lineage);
 
     const ctx: InheritedContext = {
+      raw: inherited.raw,
+      localScales: new Set([
+        ...inherited.localScales,
+        ...(rawMark.scales ?? []).map((scale) => scale.name),
+      ]),
+      localData: new Set([
+        ...inherited.localData,
+        ...(groupDatasets ?? []).map((dataset) => dataset.name),
+      ]),
       lineage,
       projections,
       scaleDatasets,
       scales,
     };
 
-    inspectBarMark(rawMark, ctx, targets);
-    inspectChoroplethMark(rawMark, ctx, targets);
-    inspectVerticalTimeMark(rawMark, ctx, targets);
+    const update = { ...rawMark.encode?.enter, ...rawMark.encode?.update };
+    const mark = { ...rawMark, encode: { update } };
+    inspectBarMark(mark, ctx, targets);
+    inspectChoroplethMark(mark, ctx, targets);
+    inspectVerticalTimeMark(mark, ctx, targets);
 
-    if (rawMark.type === "arc" && rawMark.from?.data !== undefined) {
-      targets.arcMarks.push({
-        blocked: lineage.blockedDatasets.has(rawMark.from.data),
-        dataName: rawMark.from.data,
-      });
-    }
+    inspectArc(mark, update, ctx, targets);
 
     if (rawMark.marks !== undefined) {
       collectCompiledTargets(rawMark.marks, ctx, targets);

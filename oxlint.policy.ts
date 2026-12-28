@@ -59,6 +59,7 @@ const WORKSPACES = {
       "@stoplight/spectral-ref-resolver",
       "effect",
       "vega",
+      "vega-interpreter",
       "vega-lite",
     ],
     internal: ["core"],

@@ -26,7 +26,9 @@ const dataTransformSchema = Schema.Struct({
 
 export const dataSetSchema = Schema.Struct({
   name: Schema.String,
-  source: Schema.optional(Schema.String),
+  source: Schema.optional(
+    Schema.Union([Schema.String, Schema.Array(Schema.String)])
+  ),
   transform: Schema.optional(Schema.Array(dataTransformSchema)),
   url: Schema.optional(Schema.Unknown),
 });
@@ -38,6 +40,7 @@ type DataTransform = typeof dataTransformSchema.Type;
 export interface DatasetLineage {
   readonly binFields: ReadonlyMap<string, ReadonlySet<string>>;
   readonly blockedDatasets: ReadonlySet<string>;
+  readonly pieDatasets: ReadonlySet<string>;
   readonly stackFields: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
@@ -82,21 +85,33 @@ const applyDatasetEntry = (
   dataset: DataSet,
   binFields: Map<string, Set<string>>,
   stackFields: Map<string, Set<string>>,
-  blockedDatasets: Set<string>
+  blockedDatasets: Set<string>,
+  pieDatasets: Set<string>
 ) => {
-  const bins = new Set<string>(
-    dataset.source === undefined ? undefined : binFields.get(dataset.source)
+  const sources = Predicate.isString(dataset.source)
+    ? [dataset.source]
+    : (dataset.source ?? []);
+
+  const bins = new Set(
+    sources.flatMap((name) => [...(binFields.get(name) ?? [])])
   );
 
-  const stacks = new Set<string>(
-    dataset.source === undefined ? undefined : stackFields.get(dataset.source)
+  const stacks = new Set(
+    sources.flatMap((name) => [...(stackFields.get(name) ?? [])])
   );
 
   if (
     dataset.url !== undefined ||
-    (dataset.source !== undefined && blockedDatasets.has(dataset.source))
+    sources.some((name) => blockedDatasets.has(name))
   ) {
     blockedDatasets.add(dataset.name);
+  }
+
+  if (
+    sources.some((name) => pieDatasets.has(name)) ||
+    dataset.transform?.some((step) => step.type === "pie") === true
+  ) {
+    pieDatasets.add(dataset.name);
   }
 
   for (const step of dataset.transform ?? []) {
@@ -123,6 +138,7 @@ export const extendDatasetLineage = (
   const binFields = new Map<string, Set<string>>();
   const stackFields = new Map<string, Set<string>>();
   const blockedDatasets = new Set<string>(parent?.blockedDatasets);
+  const pieDatasets = new Set<string>(parent?.pieDatasets);
 
   for (const [name, fields] of parent?.binFields ?? []) {
     binFields.set(name, new Set(fields));
@@ -133,10 +149,21 @@ export const extendDatasetLineage = (
   }
 
   for (const dataset of datasets ?? []) {
-    applyDatasetEntry(dataset, binFields, stackFields, blockedDatasets);
+    applyDatasetEntry(
+      dataset,
+      binFields,
+      stackFields,
+      blockedDatasets,
+      pieDatasets
+    );
   }
 
-  return { binFields, blockedDatasets, stackFields } satisfies DatasetLineage;
+  return {
+    binFields,
+    blockedDatasets,
+    stackFields,
+    pieDatasets,
+  } satisfies DatasetLineage;
 };
 
 /** Extracts dataset names referenced by a compiled Vega scale domain. */

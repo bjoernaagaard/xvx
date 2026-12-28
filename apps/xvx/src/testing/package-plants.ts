@@ -213,6 +213,7 @@ const externalPlants: readonly PackagePlant[] = [
   ["packages/core/src/plants/playwright.ts", "playwright"],
   ["packages/spec/src/plants/playwright.ts", "playwright"],
   ["packages/render/src/plants/vega.ts", "vega"],
+  ["packages/render/src/plants/interpreter.ts", "vega-interpreter"],
 ].map(([file = "", name = ""]) => ({
   ...EXTERNAL,
   file,
