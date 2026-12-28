@@ -14,6 +14,7 @@ const {
   exempt,
   restrictImports,
   restrictProperties,
+  restrictSyntax,
   workspaceOverrides,
 } = xvxLintPolicy;
 
@@ -72,10 +73,15 @@ export default defineConfig({
       decoders: true,
       workspace: WORKSPACES["packages/core"],
     }),
+    exempt(["packages/spec/src/offline-view.ts"], {
+      prototype: true,
+      workspace: WORKSPACES["packages/spec"],
+    }),
   ],
   rules: {
     ...restrictImports({}),
     ...restrictProperties({}),
+    ...restrictSyntax({}),
     "import/no-relative-packages": "error",
     "landmines/max-exports-per-module": ["error", { max: 10 }],
     "landmines/max-file-lines": ["error", { max: 500 }],
@@ -94,19 +100,6 @@ export default defineConfig({
       { message: MESSAGES.network, name: "fetch" },
       { message: MESSAGES.timers, name: "setTimeout" },
       { message: MESSAGES.timers, name: "setInterval" },
-    ],
-    "no-restricted-syntax": [
-      "error",
-      { message: MESSAGES.importType, selector: "TSImportType" },
-      {
-        message: MESSAGES.importPath,
-        selector: "ImportExpression[source.type!='Literal']",
-      },
-      {
-        message: MESSAGES.requireCall,
-        selector:
-          ":matches(TSImportEqualsDeclaration, Identifier[name=/^(?:createRequire|require)$/])",
-      },
     ],
   },
 });

@@ -19,7 +19,10 @@ These rules apply to the whole repository. Code paths below are relative to the 
   - **`colorjs.io` + `culori`** own WCAG 2.2 contrast, APCA contrast, CIE $\Delta E_{00}$, and color-vision-deficiency simulation.
   - **`rbush`** owns 2D bounding-box spatial indexing.
   - **`pre-commit` + GitHub Actions** own git hooks and CI without bespoke shell scripts or a `scripts/` directory.
-- Document any genuine upstream gap next to the code that fills it (for example, `dequelabs/axe-core#1819` for SVG `<text>` contrast and `svg-img-alt` skipping `<svg>` elements without an explicit image role).
+- Document any genuine upstream gap next to the code that fills it (for example, `dequelabs/axe-core#1819` for SVG `<text>` contrast and `svg-img-alt` skipping `<svg>` elements without an explicit image role). Every `// Gap:` and `// Upstream:` comment cites, on the same line, a URL or `org/repo#123` that you opened and that supports the claim. The `require-gap-upstream-source` pre-commit hook rejects comments without one.
+- Read rules as required capabilities, not as mandates for a bespoke algorithm. When an installed API provides the capability, use it and delete the custom code.
+- Never write runtime code whose only purpose is to evade a lint rule. If a rule blocks the native API, prefer an equivalent library call (for example, `Record.singleton` from `effect` for a banned literal key) or a one-file override in `oxlint.config.ts` that passes its `workspace` and has a matching plant.
+- Do not read or patch a `prototype`, and do not construct `TextDecoder`; use the owner's public API and `Channel.decodeText`. `packages/spec/src/offline-view.ts` holds the only `prototype` exemption, because Vega's `View` types omit the inherited `Dataflow.add` and `Dataflow.parse`.
 
 ## Packages
 

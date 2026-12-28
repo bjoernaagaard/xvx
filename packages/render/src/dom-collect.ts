@@ -63,13 +63,11 @@ export const collectLabelBoxes = (scope: AuditScope) => {
       [bbox.x, bbox.y + bbox.height],
     ] as const;
 
-    return rawCorners.map(
-      ([px, py]) =>
-        [
-          ctm.a * px + ctm.c * py + ctm.e,
-          ctm.b * px + ctm.d * py + ctm.f,
-        ] as const
-    );
+    return rawCorners.map(([px, py]) => {
+      const { x, y } = new DOMPoint(px, py).matrixTransform(ctm);
+
+      return [x, y] as const;
+    });
   };
 
   for (const element of scope.queryAll("svg text, th, caption, figcaption")) {

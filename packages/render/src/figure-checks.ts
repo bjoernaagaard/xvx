@@ -106,7 +106,7 @@ export const collectFigureCandidates = (scope: AuditScope) => {
     );
   };
 
-  // Gap: browsers do not expose the instance tree of a <use>, so paint the target leaves unset is taken from the <use> that renders it.
+  // Gap: browsers do not expose the instance tree of a <use>, so paint the target leaves unset is taken from the <use> that renders it. https://www.w3.org/TR/SVG2/struct.html#UseShadowTree
   const readPaint = (element: Element, instance: UseInstance | null) =>
     PAINT_PROPERTIES.map((property, index) => {
       const inherited = instance?.paint[index];

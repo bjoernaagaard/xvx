@@ -25,6 +25,12 @@ repos:
         language: fail
         files: ^sources/
 
+      - id: require-gap-upstream-source
+        name: require a URL or org/repo#123 in Gap and Upstream comments
+        entry: '[/*]\s*(Gap|Upstream):(?![^\n]*(https?://|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+))'
+        language: pygrep
+        files: ^(apps|packages)/.*\.ts$
+
       - id: bun-fmt
         name: bun fmt --check
         entry: bun fmt --check

@@ -39,7 +39,7 @@ export const createAuditScope = (roots: readonly Element[]) => {
   const hosts = new Map<Node, Element>();
   const getSelector = window.axe?.utils?.getSelector;
 
-  // Gap: querySelectorAll stops at shadow boundaries and no platform API pierces them, so visit each open shadowRoot; the array grows while it is iterated to reach nested roots.
+  // Gap: querySelectorAll matches only descendants in its own tree, so visit each open shadowRoot from the light-DOM root; the array grows while it is iterated to reach nested roots, and ancestorsOf rejoins the trees through slots and hosts. https://dom.spec.whatwg.org/#dom-parentnode-queryselectorall
   for (const tree of trees) {
     for (const element of tree.querySelectorAll("*")) {
       if (element.shadowRoot !== null) {

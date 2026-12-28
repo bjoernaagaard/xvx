@@ -20,7 +20,7 @@ const SVG_TEXT_TAG = /^<text[\s>]/iu;
 const RENDER_TIMEOUT = Duration.seconds(15);
 const RESTORE_TIMEOUT = Duration.seconds(1);
 
-// Upstream: axe-core adds a window "message" listener on every injection and never removes it; both run modes used here exchange no frame messages, so replacing the messenger closes that listener at once.
+// Upstream: axe-core adds a window "message" listener on every injection and removes it only when frameMessenger is replaced; both run modes used here exchange no frame messages, so replace the messenger at once. https://github.com/dequelabs/axe-core/blob/v4.14.1/lib/core/utils/respondable.js
 const AXE_SOURCE = `${axe.source}\n;window.axe.configure({ branding: { application: "playwright" }, rules: [{ id: "svg-img-alt", selector: "svg:not([aria-hidden=true]):not([role=presentation]):not([role=none]):not(button svg):not(a svg):not([role=img] svg):not([role=graphics-document] svg)" }] });\n;window.axe.frameMessenger({ open: () => undefined, post: () => false });`;
 
 export interface LintRenderedPageOptions {
@@ -57,7 +57,7 @@ const canRunScripts = () => {
   return isHandled;
 };
 
-// Gap: a frame keeps its last viewport size after its iframe is hidden or collapsed, so only the owner elements up to the page show whether it is rendered.
+// Gap: a frame keeps its last viewport size after its iframe is hidden or collapsed, so only the owner elements up to the page show whether it is rendered. https://playwright.dev/docs/api/class-frame#frame-frame-element
 const hasRenderedOwners = async (frame: Frame): Promise<boolean> => {
   const parent = frame.parentFrame();
 
@@ -93,7 +93,7 @@ const assertFrameRendered = async (frame: Frame) => {
   }
 };
 
-// Gap: AxeBuilder accepts only a Page and always starts at its main frame, so a Frame runs axe-core directly; "frame-tested" reports the nested frames left out, and "document-title" stays off in child frames because only top-level pages need a title.
+// Gap: AxeBuilder accepts only a Page and always starts at its main frame, so a Frame runs axe-core directly; "frame-tested" reports the nested frames left out, and "document-title" stays off in child frames because only top-level pages need a title. https://github.com/dequelabs/axe-core-npm/tree/develop/packages/playwright
 const runFrameAxe = async (
   frame: Frame,
   signal: AbortSignal,
@@ -138,7 +138,7 @@ const runFrameAxe = async (
 };
 
 const runPageAxe = async (page: Page, rootSelector?: string) => {
-  // Upstream: AxeBuilder merges frame results in an extra context.newPage(), which Playwright rejects for browser.newPage() contexts; legacy mode avoids it and only loses coverage on pages with cross-origin frames.
+  // Upstream: AxeBuilder merges frame results in an extra context.newPage(), which Playwright rejects for browser.newPage() contexts; legacy mode avoids it and only loses coverage on pages with cross-origin frames. https://github.com/dequelabs/axe-core-npm/tree/develop/packages/playwright
   const builder = new AxeBuilder({ axeSource: AXE_SOURCE, page })
     .withTags(AXE_TAGS)
     .setLegacyMode(page.frames().length === 1);
