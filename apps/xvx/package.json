@@ -1,6 +1,6 @@
 {
   "name": "xvx-lint",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Agent-first linter for data figures (Vega-Lite specs, HTML, tables, dashboards, and SVGs)",
   "keywords": [
     "accessibility",

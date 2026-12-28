@@ -1,6 +1,6 @@
 {
   "name": "xvx",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "XVX: Agent-first figure linter built on Bun >= 1.5.0, Effect 4.2.2, Spectral, Vega-Lite, Playwright, and axe-core",
   "homepage": "https://github.com/bjoernaagaard/xvx#readme",
