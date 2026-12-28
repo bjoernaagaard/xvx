@@ -10,6 +10,7 @@ import {
   collectTableCells,
 } from "./dom-collect.ts";
 import type { RotatedLabelBox } from "./dom-collect.ts";
+import { createAuditScope } from "./dom-scope.ts";
 import { collectFigureCandidates } from "./figure-checks.ts";
 import {
   collectSvgUnderlayCandidates,
@@ -51,13 +52,15 @@ const hasVisibleSvgPaint = (
 /** Extracts rendered layout, SVG typography, table styling, uninspectable figures, and overflow metrics inside the audit roots of a Playwright page (after axe-core injection). */
 export const inspectRenderedDom = async (page: Page, rootSelector?: string) => {
   const roots = await resolveAuditRoots(page, rootSelector);
+  const scope = await page.evaluateHandle(createAuditScope, roots);
+  await roots.dispose();
 
   await page.evaluate(() => {
     window.axe?.setup?.(document);
   });
 
   try {
-    const rawBoxes = await page.evaluate(collectLabelBoxes, roots);
+    const rawBoxes = await page.evaluate(collectLabelBoxes, scope);
 
     const boxes: RotatedLabelBox[] = rawBoxes.filter(
       (box) =>
@@ -71,7 +74,7 @@ export const inspectRenderedDom = async (page: Page, rootSelector?: string) => {
         )
     );
 
-    const allRawTexts = await page.evaluate(collectRawSvgTexts, roots);
+    const allRawTexts = await page.evaluate(collectRawSvgTexts, scope);
 
     const rawTexts = allRawTexts.filter((sample) =>
       hasVisibleSvgPaint(
@@ -85,14 +88,14 @@ export const inspectRenderedDom = async (page: Page, rootSelector?: string) => {
 
     const textIndices = rawTexts.map((item) => item.textIndex);
 
-    const ancestorLayers = await page.evaluate(
-      collectHtmlAncestorLayers,
-      textIndices
-    );
+    const ancestorLayers = await page.evaluate(collectHtmlAncestorLayers, {
+      indices: textIndices,
+      scope,
+    });
 
     const underlayCandidates = await page.evaluate(
       collectSvgUnderlayCandidates,
-      textIndices
+      { indices: textIndices, scope }
     );
 
     const svgTexts: SvgTextSample[] = rawTexts.map((sample, index) => {
@@ -130,10 +133,10 @@ export const inspectRenderedDom = async (page: Page, rootSelector?: string) => {
       };
     });
 
-    const tableCells = await page.evaluate(collectTableCells, roots);
-    const overflow = await page.evaluate(collectOverflow, roots);
+    const tableCells = await page.evaluate(collectTableCells, scope);
+    const overflow = await page.evaluate(collectOverflow, scope);
 
-    const candidates = await page.evaluate(collectFigureCandidates, roots);
+    const candidates = await page.evaluate(collectFigureCandidates, scope);
     const labelledSvgKeys = new Set(rawTexts.map((sample) => sample.svgKey));
 
     const uninspectableFigures = candidates.filter(
@@ -145,6 +148,6 @@ export const inspectRenderedDom = async (page: Page, rootSelector?: string) => {
     await page.evaluate(() => {
       window.axe?.teardown?.();
     });
-    await roots.dispose();
+    await scope.dispose();
   }
 };

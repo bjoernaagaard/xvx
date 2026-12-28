@@ -1,6 +1,8 @@
 import { formatRuleCitations, getRuleMetadata } from "@xvx/core";
 import type { Diagnostic } from "@xvx/core";
 
+import type { AuditScope } from "./dom-scope.ts";
+
 export interface FigureCandidate {
   readonly kind: "canvas" | "outlined-svg" | "svg-image";
   readonly selector: string;
@@ -15,7 +17,7 @@ const FIGURE_REASONS = {
 } satisfies Record<FigureCandidate["kind"], string>;
 
 /** Browser-executed extractor for visible, non-decorative figures inside the audit roots whose labels may not be inspectable. */
-export const collectFigureCandidates = (roots: readonly Element[]) => {
+export const collectFigureCandidates = (scope: AuditScope) => {
   const NON_RENDERED_CONTAINERS =
     "defs, clipPath, mask, marker, pattern, symbol";
 
@@ -27,8 +29,6 @@ export const collectFigureCandidates = (roots: readonly Element[]) => {
   const ICON_MAX_PX = 32;
   const ICON_GRID_MAX_UNITS = 32;
   const SCALED_ICON_MAX_PX = 96;
-  const getSelector = window.axe?.utils?.getSelector;
-  const allSvgs = [...document.querySelectorAll("svg")];
   const candidates: FigureCandidate[] = [];
 
   const isVisible = (element: Element) => element.checkVisibility(VISIBILITY);
@@ -42,7 +42,9 @@ export const collectFigureCandidates = (roots: readonly Element[]) => {
     return (
       DECORATIVE_ROLES.has(role ?? "") ||
       element.getAttribute("alt") === "" ||
-      element.closest(DECORATIVE_CONTAINERS) !== null
+      scope
+        .ancestorsOf(element)
+        .some((ancestor) => ancestor.matches(DECORATIVE_CONTAINERS))
     );
   };
 
@@ -62,7 +64,7 @@ export const collectFigureCandidates = (roots: readonly Element[]) => {
     const href = use.href.baseVal;
 
     const target = href.startsWith("#")
-      ? document.querySelector(`#${CSS.escape(href.slice(1))}`)
+      ? scope.findById(use, href.slice(1))
       : null;
 
     if (target === null || seen.has(target)) {
@@ -108,20 +110,20 @@ export const collectFigureCandidates = (roots: readonly Element[]) => {
     }
 
     return element instanceof SVGSVGElement &&
-      element.parentElement?.closest("svg") === null &&
+      (element.parentElement?.closest("svg") ?? null) === null &&
       !isIcon(element, box) &&
       drawsPath(element)
       ? ("outlined-svg" as const)
       : null;
   };
 
-  for (const element of document.querySelectorAll("canvas, img, svg")) {
+  for (const element of scope.queryAll("canvas, img, svg")) {
     const box = element.getBoundingClientRect();
 
     if (
       box.width === 0 ||
       box.height === 0 ||
-      !roots.some((root) => root.contains(element)) ||
+      !scope.isInRoots(element) ||
       isDecorative(element) ||
       !isVisible(element)
     ) {
@@ -133,11 +135,11 @@ export const collectFigureCandidates = (roots: readonly Element[]) => {
     if (kind !== null) {
       candidates.push({
         kind,
-        selector: getSelector?.(element) ?? element.tagName.toLowerCase(),
+        selector: scope.selectorOf(element),
         svgKeys:
           kind === "outlined-svg"
-            ? allSvgs.flatMap((svg, index) =>
-                element.contains(svg) ? [`svg:${index}`] : []
+            ? scope.svgs.flatMap((svg, index) =>
+                scope.ancestorsOf(svg).includes(element) ? [`svg:${index}`] : []
               )
             : [],
       });

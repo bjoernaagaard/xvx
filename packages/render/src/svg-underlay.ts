@@ -1,5 +1,7 @@
 import { getColorAlpha, isTransparentColor } from "@xvx/core";
 
+import type { TextLookup } from "./dom-scope.ts";
+
 export interface RawUnderlayCandidate {
   readonly clippedUncertain: boolean;
   readonly effectiveOpacity: number;
@@ -9,7 +11,10 @@ export interface RawUnderlayCandidate {
 }
 
 /** Browser-executed evaluator that finds painted SVG geometry and media elements behind each SVG text sample. */
-export const collectSvgUnderlayCandidates = (indices: readonly number[]) => {
+export const collectSvgUnderlayCandidates = ({
+  indices,
+  scope,
+}: TextLookup) => {
   const CLIP_URL_PATTERN = /^url\(["']?#(?<clipId>[^"')]+)["']?\)$/u;
 
   const NON_RENDERED_CONTAINERS =
@@ -72,11 +77,9 @@ export const collectSvgUnderlayCandidates = (indices: readonly number[]) => {
       return "uncertain" as const;
     }
 
-    const escapedSelector = `#${CSS.escape(clipId)}`;
-
     const clipEl =
-      ownerSvg.querySelector(escapedSelector) ??
-      document.querySelector(escapedSelector);
+      ownerSvg.querySelector(`#${CSS.escape(clipId)}`) ??
+      scope.findById(ownerSvg, clipId);
 
     if (
       clipEl === null ||
@@ -126,9 +129,8 @@ export const collectSvgUnderlayCandidates = (indices: readonly number[]) => {
   ) => {
     let effectiveOpacity = 1;
     let clippedUncertain = false;
-    let ancestor: Element | null = candidate;
 
-    while (ancestor !== null) {
+    for (const ancestor of scope.ancestorsOf(candidate)) {
       const ancestorStyle = getComputedStyle(ancestor);
       const op = Number(ancestorStyle.opacity);
 
@@ -158,17 +160,13 @@ export const collectSvgUnderlayCandidates = (indices: readonly number[]) => {
           clippedUncertain = true;
         }
       }
-
-      ancestor = ancestor.parentElement;
     }
 
     return { clippedOut: false, clippedUncertain, effectiveOpacity };
   };
 
-  const allTexts = [...document.querySelectorAll("svg text")];
-
   return indices.map((textIndex) => {
-    const element = allTexts[textIndex] ?? null;
+    const element = scope.svgTexts[textIndex] ?? null;
     const ownerSvg = element?.closest("svg") ?? null;
 
     if (element === null || ownerSvg === null) {

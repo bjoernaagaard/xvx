@@ -1,7 +1,7 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Diagnostic } from "@xvx/core";
 import axe from "axe-core";
-import type { AxeResults } from "axe-core";
+import type { AxeResults, NodeResult } from "axe-core";
 import { Duration, Effect } from "effect";
 import type { Page } from "playwright";
 
@@ -50,6 +50,30 @@ const runAxe = async (page: Page, rootSelector?: string) => {
   ).analyze();
 };
 
+const detachCallerAxe = () => {
+  const descriptor = Object.getOwnPropertyDescriptor(window, "axe");
+
+  const value: unknown =
+    descriptor?.configurable === false ? window.axe : undefined;
+
+  Reflect.deleteProperty(window, "axe");
+
+  return { descriptor, value };
+};
+
+const restoreCallerAxe = ({
+  descriptor,
+  value,
+}: ReturnType<typeof detachCallerAxe>) => {
+  Reflect.deleteProperty(window, "axe");
+
+  if (descriptor?.configurable === true) {
+    Object.defineProperty(window, "axe", descriptor);
+  } else if (descriptor !== undefined) {
+    Reflect.set(window, "axe", value);
+  }
+};
+
 const auditPage = (page: Page, rootSelector?: string) =>
   Effect.suspend(() => {
     let stage: RenderLintError["stage"] = "inspect";
@@ -63,9 +87,7 @@ const auditPage = (page: Page, rootSelector?: string) =>
         const roots = await resolveAuditRoots(page, rootSelector);
         await roots.dispose();
 
-        const callerAxe = await page.evaluateHandle(() =>
-          Object.getOwnPropertyDescriptor(window, "axe")
-        );
+        const callerAxe = await page.evaluateHandle(detachCallerAxe);
 
         try {
           stage = "axe";
@@ -75,18 +97,17 @@ const auditPage = (page: Page, rootSelector?: string) =>
 
           return { axeResults, extracted };
         } finally {
-          await page.evaluate((descriptor) => {
-            Reflect.deleteProperty(window, "axe");
-
-            if (descriptor !== undefined) {
-              Object.defineProperty(window, "axe", descriptor);
-            }
-          }, callerAxe);
+          await page.evaluate(restoreCallerAxe, callerAxe);
           await callerAxe.dispose();
         }
       },
     });
   });
+
+const formatAxeTarget = (target: NodeResult["target"]) =>
+  target.length === 0
+    ? "document"
+    : target.map((segment) => [segment].flat().join(" >>> ")).join(" ");
 
 const toAxeDiagnostics = (axeResults: AxeResults, uri: string) => {
   const axeViolations: readonly Diagnostic[] = axeResults.violations.flatMap(
@@ -100,8 +121,7 @@ const toAxeDiagnostics = (axeResults: AxeResults, uri: string) => {
             citation: "W3C WCAG 2.2 / Chartability",
             fix: violation.help,
             location: {
-              selector:
-                node.target.length > 0 ? node.target.join(" ") : "document",
+              selector: formatAxeTarget(node.target),
               uri,
             },
             message: violation.description,
@@ -133,8 +153,7 @@ const toAxeDiagnostics = (axeResults: AxeResults, uri: string) => {
               citation: "W3C WCAG 2.2 / Chartability",
               fix: item.help,
               location: {
-                selector:
-                  node.target.length > 0 ? node.target.join(" ") : "document",
+                selector: formatAxeTarget(node.target),
                 uri,
               },
               message: item.description,
@@ -154,7 +173,7 @@ const toAxeDiagnostics = (axeResults: AxeResults, uri: string) => {
  *
  * The page is never navigated, resized, re-routed, or closed, and any `window.axe` already on its main frame is restored afterwards. Settle fonts, data, and animations first, and do not audit one page concurrently.
  *
- * With `rootSelector`, only content inside the matching elements is reported; ancestors are still read to resolve text backgrounds. An empty, invalid, or unmatched selector fails with `RenderLintError`.
+ * With `rootSelector`, only content inside the matching elements is reported; ancestors are still read to resolve text backgrounds. The selector matches light DOM elements only; open shadow roots inside them are audited, closed ones cannot be. An empty, invalid, or unmatched selector fails with `RenderLintError`.
  *
  * Blank pages and pages with a strict CSP are supported. axe-core runs in legacy mode on pages without child frames. Pages with frames need axe-core's cross-frame mode, which briefly opens a blank page in the same context, so they must come from `browser.newContext()` rather than `browser.newPage()`.
  */
