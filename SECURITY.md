@@ -37,7 +37,7 @@ XVX does bound or reject the known expansive constructs before or during evaluat
 | `bin` | `maxbins` 1 to 50,000, `base` 2 to 1,000, and a finite positive `step` |
 | Scale bin boundaries | 50,000 |
 | `density` and `kde` | Literal `steps`, `minsteps`, and `maxsteps` from 1 to 50,000 |
-| Axis and legend `tickCount`, and color scheme counts | 50,000. Signal-driven tick counts are checked after resolution before tick generation |
+| Numeric axis and legend `tickCount`, and color scheme counts | 50,000. Signal-driven numeric tick counts are checked after resolution before tick generation; named/object time-interval tick specifications are not bounded by count |
 | Explicit palettes in color-vision checks | 128 colors |
 
 XVX rejects these constructs whatever their size:
