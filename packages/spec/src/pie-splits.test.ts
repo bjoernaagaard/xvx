@@ -166,8 +166,9 @@ describe("pie panel angular partitioning and shadowing", () => {
         [4, 1, 10_000_000_000],
         [4, 10_000_000_000, 1],
         [4, 10_000_000_001, 1],
+        [4, 1e15, 1],
         [6, 2000, 1],
-        [6, 10_000_000_000, 1],
+        [6, 6e14, 1],
       ] as const) {
         const results = yield* raw({
           data: [
@@ -246,6 +247,29 @@ describe("pie panel angular partitioning and shadowing", () => {
 
       expect(reversedHalfDonuts).toMatchObject([failed]);
       expect(reversedHalfDonuts[0]?.message).toContain(
+        "1 of 2 panels (maximum 6 slices)"
+      );
+
+      const narrowOverlap = yield* raw({
+        data: [
+          {
+            name: "t",
+            values: [
+              ...Array.from({ length: 6 }, (_, i) => ({
+                g: "a",
+                startAngle: 1 + (i * 1e-9) / 6,
+                endAngle: 1 + ((i + 1) * 1e-9) / 6,
+              })),
+              { g: "b", startAngle: 1 + 0.95e-9, endAngle: 1 + 1.45e-9 },
+              { g: "b", startAngle: 1 + 1.45e-9, endAngle: 1 + 1.95e-9 },
+            ],
+          },
+        ],
+        marks: [facetArc],
+      });
+
+      expect(narrowOverlap).toMatchObject([failed]);
+      expect(narrowOverlap[0]?.message).toContain(
         "1 of 2 panels (maximum 6 slices)"
       );
     })

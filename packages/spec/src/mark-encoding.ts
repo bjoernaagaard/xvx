@@ -89,22 +89,9 @@ export const hasGeoAreaEncoding = (
 };
 
 const TWO_PI = 2 * Math.PI;
-const SEAM_TOLERANCE = 1e-10;
-const OVERLAP_FRACTION = 0.1;
+const WRAP_TOLERANCE = 1e-12;
 
 type AngleInterval = [number, number];
-
-interface PanelCoverage {
-  readonly intervals: readonly AngleInterval[];
-  readonly sweep: number;
-}
-
-const FULL_COVERAGE: PanelCoverage = {
-  intervals: [[0, TWO_PI]],
-  sweep: TWO_PI,
-};
-
-const wrapAngle = (angle: number) => ((angle % TWO_PI) + TWO_PI) % TWO_PI;
 
 const mergeIntervals = (raw: AngleInterval[]) => {
   if (raw.length === 0) {
@@ -124,45 +111,10 @@ const mergeIntervals = (raw: AngleInterval[]) => {
     }
   }
 
-  const sweep = merged.reduce((sum, [lo, hi]) => sum + (hi - lo), 0);
-
-  return sweep > 0 ? { intervals: merged, sweep } : null;
+  return merged;
 };
 
-const addArcInterval = (raw: AngleInterval[], lo: number, hi: number) => {
-  const span = hi - lo;
-
-  if (span <= 0) {
-    return false;
-  }
-
-  if (span >= TWO_PI) {
-    return true;
-  }
-
-  const start = wrapAngle(lo);
-  const end = wrapAngle(hi);
-
-  if (end > start) {
-    raw.push([start, end]);
-
-    return false;
-  }
-
-  if (end < start) {
-    raw.push([start, TWO_PI]);
-
-    if (end > 0) {
-      raw.push([0, end]);
-    }
-
-    return false;
-  }
-
-  return span > Math.PI;
-};
-
-const panelCoverage = (scene: Scene) => {
+const panelIntervals = (scene: Scene) => {
   const raw: AngleInterval[] = [];
 
   for (const item of scene.items) {
@@ -178,55 +130,90 @@ const panelCoverage = (scene: Scene) => {
       return null;
     }
 
-    if (addArcInterval(raw, Math.min(a, b), Math.max(a, b))) {
-      return FULL_COVERAGE;
+    const lo = Math.min(a, b);
+    const hi = Math.max(a, b);
+
+    if (hi > lo) {
+      raw.push([lo, hi]);
     }
   }
 
   return mergeIntervals(raw);
 };
 
-const panelsOverlap = (a: PanelCoverage, b: PanelCoverage) => {
+const intervalOverlap = (
+  a: readonly AngleInterval[],
+  b: readonly AngleInterval[],
+  shift: number
+) => {
   let overlap = 0;
   let i = 0;
   let j = 0;
 
-  while (i < a.intervals.length && j < b.intervals.length) {
-    const left = a.intervals[i];
-    const right = b.intervals[j];
+  while (i < a.length && j < b.length) {
+    const left = a[i];
+    const right = b[j];
 
     if (left === undefined || right === undefined) {
       break;
     }
 
-    const shared = Math.min(left[1], right[1]) - Math.max(left[0], right[0]);
+    const b0 = right[0] + shift;
+    const b1 = right[1] + shift;
+    const shared = Math.min(left[1], b1) - Math.max(left[0], b0);
 
     if (shared > 0) {
       overlap += shared;
     }
 
-    if (left[1] < right[1]) {
+    if (left[1] < b1) {
       i += 1;
     } else {
       j += 1;
     }
   }
 
-  return (
-    overlap >
-    Math.min(SEAM_TOLERANCE, OVERLAP_FRACTION * Math.min(a.sweep, b.sweep))
-  );
+  return overlap;
+};
+
+const panelsOverlap = (
+  a: readonly AngleInterval[],
+  b: readonly AngleInterval[]
+) => {
+  if (intervalOverlap(a, b, 0) > 0) {
+    return true;
+  }
+
+  const aFirst = a[0]?.[0];
+  const bFirst = b[0]?.[0];
+
+  if (aFirst === undefined || bFirst === undefined) {
+    return false;
+  }
+
+  const base = Math.round((aFirst - bFirst) / TWO_PI);
+
+  for (const period of [base - 1, base, base + 1]) {
+    if (
+      period !== 0 &&
+      intervalOverlap(a, b, period * TWO_PI) > WRAP_TOLERANCE
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 };
 
 const findSplitPanels = (
-  coverages: readonly (PanelCoverage | null)[],
+  intervals: readonly (readonly AngleInterval[] | null)[],
   covered: readonly number[]
 ) => {
   const split = new Set<number>();
 
   for (let left = 0; left < covered.length; left += 1) {
     const i = covered[left];
-    const a = i === undefined ? null : (coverages[i] ?? null);
+    const a = i === undefined ? null : (intervals[i] ?? null);
 
     if (i === undefined || a === null) {
       continue;
@@ -239,7 +226,7 @@ const findSplitPanels = (
         continue;
       }
 
-      const b = coverages[j] ?? null;
+      const b = intervals[j] ?? null;
 
       if (b !== null && !panelsOverlap(a, b)) {
         split.add(i);
@@ -253,13 +240,13 @@ const findSplitPanels = (
 
 /** Partitions sibling arc panels into independent panels and angularly disjoint split-pie panels. */
 export const partitionPiePanels = (scenes: readonly Scene[]) => {
-  const coverages = scenes.map(panelCoverage);
+  const intervals = scenes.map(panelIntervals);
   const covered: number[] = [];
-  let commonLo = 0;
-  let commonHi = TWO_PI;
+  let commonLo = Number.NEGATIVE_INFINITY;
+  let commonHi = Number.POSITIVE_INFINITY;
 
-  for (const [index, coverage] of coverages.entries()) {
-    const first = coverage?.intervals[0];
+  for (const [index, panel] of intervals.entries()) {
+    const first = panel?.[0];
 
     if (first === undefined) {
       continue;
@@ -271,8 +258,8 @@ export const partitionPiePanels = (scenes: readonly Scene[]) => {
   }
 
   const split =
-    covered.length > 1 && commonHi - commonLo <= SEAM_TOLERANCE
-      ? findSplitPanels(coverages, covered)
+    covered.length > 1 && commonHi <= commonLo
+      ? findSplitPanels(intervals, covered)
       : new Set<number>();
 
   const resolved: Scene[] = [];
