@@ -47,11 +47,15 @@ bunx xvx-lint check chart.vl.json
 bun add -g xvx-lint && xvx check chart.vl.json --profile strict --format sarif
 
 # Batch multiple figures in one invocation (lazy shared Chrome for HTML/SVG)
-xvx check chart.vl.json report.html figure.svg --format sarif
+xvx check chart.vl.json chart.vg.json report.html figure.svg --format sarif
+
+# Check the saved outputs of a Jupyter notebook without executing it
+xvx check report.ipynb
 
 # Read from standard input (16 MiB cap, strict UTF-8)
 cat chart.svg | xvx check - --input-format svg --stdin-filename sales.svg
 cat chart.vl.json | xvx check - --input-format vl.json --stdin-filename sales.vl.json
+cat report.ipynb | xvx check - --input-format ipynb --stdin-filename report.ipynb
 
 # Or run the local bundle from this repository
 bun apps/xvx/dist/index.js check figure.html
@@ -61,7 +65,11 @@ bun apps/xvx/dist/index.js check chart.svg --profile accessibility
 bun apps/xvx/dist/index.js rules --profile default
 ```
 
-Supported file extensions are `.vl.json`, `.json`, `.html`, `.htm`, and `.svg`. Unknown extensions exit `3`. When a rendered figure draws on `<canvas>`, embeds an SVG data URI in `<img>`, or outlines text as `<path>` glyphs with no visible `<text>` elements (such as Matplotlib's default `svg.fonttype = "path"`), `render/uninspectable-figure` emits a `cantTell` notice.
+Supported file extensions are `.vl.json`, `.vg.json`, `.json`, `.ipynb`, `.html`, `.htm`, and `.svg`. Unknown extensions exit `3`. A `.json` file is checked as raw Vega when its `$schema` is a Vega v5 or v6 URL, and as Vega-Lite otherwise.
+
+For `.ipynb` files, XVX checks the outputs saved in an `nbformat` 4 notebook and never executes cells. Diagnostics point to `report.ipynb#cell=1&output=0`, with 0-based indices.
+
+When a rendered figure draws on `<canvas>`, embeds an SVG data URI in `<img>`, or outlines text as `<path>` glyphs with no visible `<text>` elements (such as Matplotlib's default `svg.fonttype = "path"`), or when a notebook output is saved only as a raster image, `render/uninspectable-figure` emits a `cantTell` notice.
 
 Exit codes follow `3 > 1 > 0` precedence in multi-file batches: `0` when no blocking (`error`) failures occur, `1` when blocking lint failures occur, `2` on invalid CLI usage, and `3` on input read, unsupported extension, parse, or engine execution failures.
 
@@ -83,13 +91,13 @@ test("figure has no blocking diagnostics", async ({ page }) => {
 });
 ```
 
-Use `checkPage(page, { rootSelector })` to audit a full page or pass `profile` and `uri` options. `xvx-lint` declares `playwright >=1.60.0 <2.0.0` as a peer dependency. When pinning an older `@playwright/test` on a fresh npm install without listing `playwright`, pin `playwright` to the same version in `package.json` to avoid duplicate `Page` types. See [SECURITY.md](SECURITY.md#caller-owned-page-audits) for the caller-owned browser trust model and [docs/RECIPES.md](docs/RECIPES.md) for live-verified Matplotlib, `pytest-mpl`, Altair, R `svglite`/`vdiffr`, Quarto, and Playwright recipes.
+Use `checkPage(page, { rootSelector })` to audit a full page or pass `profile` and `uri` options. Both functions also accept a Playwright `Frame`, for figures inside iframes and for Vitest Browser Mode or Storybook tests. `xvx-lint` declares `playwright >=1.60.0 <2.0.0` as a peer dependency. When pinning an older `@playwright/test` on a fresh npm install without listing `playwright`, pin `playwright` to the same version in `package.json` to avoid duplicate `Page` types. See [SECURITY.md](SECURITY.md#caller-owned-page-audits) for the caller-owned browser trust model and [docs/RECIPES.md](docs/RECIPES.md) for live-verified Matplotlib, `pytest-mpl`, Altair, Jupyter, R `svglite`/`vdiffr`, Quarto, Playwright, Vitest, and Storybook recipes.
 
 ## Documentation
 
 Start with [AGENTS.md](AGENTS.md) and [docs/CODING_RULES.md](docs/CODING_RULES.md).
 
-1. [docs/RECIPES.md](docs/RECIPES.md): live-verified recipes for Python (Matplotlib, `pytest-mpl`, Altair), R (`svglite`, `vdiffr`), Quarto `post-render`, Playwright Test, CLI batching, and `stdin`.
+1. [docs/RECIPES.md](docs/RECIPES.md): live-verified recipes for Python (Matplotlib, `pytest-mpl`, Altair), Jupyter notebooks, raw Vega, R (`svglite`, `vdiffr`), Quarto `post-render`, Playwright Test, Vitest Browser Mode, Storybook, CLI batching, and `stdin`.
 2. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): two-engine design, zero-bespoke component choices, profiles, and SARIF 2.1.0 output.
 3. [docs/PACKAGE_LAYERS.md](docs/PACKAGE_LAYERS.md): workspace DAG, entrypoints, type checks, and import bans.
 4. [docs/RULE_DESIGN.md](docs/RULE_DESIGN.md): W3C ACT 1.1 rule structure, synthesized corpus methodology, profiles, and copyright boundaries.

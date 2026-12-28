@@ -3,7 +3,8 @@ import {
   RULE_CATALOG,
   ruleProfileSchema,
 } from "@xvx/core";
-import { Effect, Layer } from "effect";
+import type { Diagnostic } from "@xvx/core";
+import { Effect, Layer, pipe } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 
 import { version } from "../../package.json" with { type: "json" };
@@ -11,11 +12,21 @@ import { BatchFailedError } from "./batch-failed-error.ts";
 import { InputError, resolveInput, validateStdin } from "./input.ts";
 import { LintFailedError } from "./lint-failed-error.ts";
 import {
+  omitSourcePosition,
+  readFigurePayload,
+  readNotebookFigures,
+  reportRasterFigure,
+} from "./notebook.ts";
+import type { NotebookFigure } from "./notebook.ts";
+import {
   formatInputError,
   printDiagnostics,
   printInputError,
   printRules,
 } from "./output.ts";
+
+const wrapFragment = (title: string, content: string) =>
+  `<!doctype html><html lang="en"><head><title>${title}</title></head><body style="background:#ffffff;margin:0"><main>${content}</main></body></html>`;
 
 const wrapSvgAsHtml = (svg: string) =>
   Effect.gen(function* prepareSvg() {
@@ -42,18 +53,32 @@ const wrapSvgAsHtml = (svg: string) =>
       });
     }
 
-    return `<!doctype html><html lang="en"><head><title>SVG Figure</title></head><body style="background:#ffffff;margin:0"><main>${svg}</main></body></html>`;
+    return wrapFragment("SVG Figure", svg);
   });
 
-const checkSpec = (content: string, uri: string) =>
-  Effect.gen(function* runSpec() {
-    const { lintVegaLiteSpec } = yield* Effect.tryPromise({
-      catch: (cause) =>
-        new InputError({ cause, message: "Could not load the spec engine." }),
-      try: async () => await import("@xvx/spec"),
-    });
+type SpecFormat = "json" | "vg.json" | "vl.json";
 
-    return yield* lintVegaLiteSpec(content, uri);
+interface FigureSource {
+  readonly content: string;
+  readonly format: "html" | "svg" | SpecFormat;
+}
+
+const checkSpec = (format: SpecFormat, content: string, uri: string) =>
+  Effect.gen(function* runSpec() {
+    const { detectSpecKind, lintVegaLiteSpec, lintVegaSpec } =
+      yield* Effect.tryPromise({
+        catch: (cause) =>
+          new InputError({ cause, message: "Could not load the spec engine." }),
+        try: async () => await import("@xvx/spec"),
+      });
+
+    const isRawVega =
+      format === "vg.json" ||
+      (format === "json" && detectSpecKind(content) === "vega");
+
+    return yield* isRawVega
+      ? lintVegaSpec(content, uri)
+      : lintVegaLiteSpec(content, uri);
   });
 
 const acquireRenderer = Effect.gen(function* acquireRenderer() {
@@ -74,7 +99,7 @@ const checkCommand = Command.make(
   {
     files: Argument.String("files").pipe(
       Argument.withDescription(
-        "Vega-Lite JSON, HTML or SVG paths, or - for standard input"
+        "Vega-Lite or Vega JSON, Jupyter notebook, HTML or SVG paths, or - for standard input"
       ),
       Argument.atLeast(1)
     ),
@@ -82,7 +107,13 @@ const checkCommand = Command.make(
       Flag.withDefault("text"),
       Flag.withDescription("Diagnostic output format")
     ),
-    inputFormat: Flag.Literals("input-format", ["svg", "html", "vl.json"]).pipe(
+    inputFormat: Flag.Literals("input-format", [
+      "svg",
+      "html",
+      "vl.json",
+      "vg.json",
+      "ipynb",
+    ]).pipe(
       Flag.withDescription("Required format for standard input (-)"),
       Flag.optional
     ),
@@ -102,39 +133,94 @@ const checkCommand = Command.make(
       const renderer = yield* Effect.cached(acquireRenderer);
       const executionErrors: string[] = [];
 
-      const [results, failures] = yield* Effect.scoped(
-        Effect.partition(files, (file) => {
-          const input = resolveInput(file, inputFormat, stdinFilename);
+      const inputs = files.map((file) =>
+        resolveInput(file, inputFormat, stdinFilename)
+      );
 
-          return Effect.gen(function* checkInput() {
-            const content = yield* input.content;
+      const recordFailure = (uri: string) => (error: Error) => {
+        executionErrors.push(formatInputError(uri, error));
+        const none: readonly Diagnostic[] = [];
 
-            if (input.format === "vl.json") {
-              return yield* checkSpec(content, input.uri);
-            }
+        return Effect.as(printInputError(uri, error), none);
+      };
 
-            const html =
-              input.format === "svg" ? yield* wrapSvgAsHtml(content) : content;
+      const checkFigure = (figure: FigureSource, uri: string) =>
+        Effect.gen(function* checkSource() {
+          if (figure.format !== "html" && figure.format !== "svg") {
+            return yield* checkSpec(figure.format, figure.content, uri);
+          }
 
-            const render = yield* renderer;
+          const html =
+            figure.format === "svg"
+              ? yield* wrapSvgAsHtml(figure.content)
+              : figure.content;
 
-            return yield* render(html, input.uri);
-          }).pipe(
-            Effect.tapError((error) => {
-              executionErrors.push(formatInputError(input.uri, error));
+          const render = yield* renderer;
 
-              return printInputError(input.uri, error);
+          return yield* render(html, uri);
+        });
+
+      const checkSavedFigure = (figure: NotebookFigure, uri: string) =>
+        Effect.gen(function* checkSaved() {
+          if (figure.format === "raster") {
+            return [reportRasterFigure(uri)];
+          }
+
+          const payload = yield* readFigurePayload(figure);
+
+          const content =
+            figure.format === "html"
+              ? wrapFragment("Notebook output", payload)
+              : payload;
+
+          const found = yield* checkFigure(
+            { content, format: figure.format },
+            uri
+          );
+
+          return found.map(omitSourcePosition);
+        });
+
+      const checkNotebook = (content: string, uri: string) =>
+        Effect.gen(function* checkSavedOutputs() {
+          const figures = yield* readNotebookFigures(content);
+
+          const results = yield* pipe(
+            figures,
+            Effect.forEach((figure) => {
+              const figureUri = `${uri}#cell=${figure.cell}&output=${figure.output}`;
+
+              return checkSavedFigure(figure, figureUri).pipe(
+                Effect.catch(recordFailure(figureUri))
+              );
             })
           );
-        })
+
+          return results.flat();
+        });
+
+      const results = yield* pipe(
+        inputs,
+        Effect.forEach(({ read, uri }) =>
+          Effect.gen(function* checkInput() {
+            const { content, format: inputKind } = yield* read;
+
+            return yield* inputKind === "ipynb"
+              ? checkNotebook(content, uri)
+              : checkFigure({ content, format: inputKind }, uri);
+          }).pipe(Effect.catch(recordFailure(uri)))
+        ),
+        Effect.scoped
       );
 
       const diagnostics = filterDiagnosticsByProfile(results.flat(), profile);
-      const batch = files.length > 1;
+
+      const batch =
+        inputs.length > 1 || inputs.some((input) => input.isNotebook);
 
       if (
         diagnostics.length > 0 ||
-        failures.length === 0 ||
+        executionErrors.length === 0 ||
         (batch && format !== "text")
       ) {
         yield* printDiagnostics(
@@ -146,8 +232,8 @@ const checkCommand = Command.make(
         );
       }
 
-      if (failures.length > 0) {
-        return yield* new BatchFailedError({ count: failures.length });
+      if (executionErrors.length > 0) {
+        return yield* new BatchFailedError({ count: executionErrors.length });
       }
 
       const errorCount = diagnostics.filter(
@@ -162,7 +248,7 @@ const checkCommand = Command.make(
     })
 ).pipe(
   Command.withDescription(
-    "Lint Vega-Lite specifications and rendered HTML/SVG figures"
+    "Lint Vega-Lite and Vega specifications, rendered HTML/SVG figures and saved Jupyter notebook outputs"
   )
 );
 

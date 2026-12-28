@@ -4,9 +4,9 @@ import { Stdio } from "effect/Stdio";
 
 import { UsageError } from "./usage-error.ts";
 
-const MAX_STDIN_BYTES = 16 * 1024 * 1024;
+const MAX_INPUT_BYTES = 16 * 1024 * 1024;
 
-type InputFormat = "html" | "svg" | "vl.json";
+type InputFormat = "html" | "ipynb" | "svg" | "vg.json" | "vl.json";
 
 export class InputError extends Data.TaggedError("InputError")<{
   readonly cause?: unknown;
@@ -46,11 +46,23 @@ export const validateStdin = (
   return Effect.void;
 };
 
-const fileFormat: (file: string) => InputFormat | null = (file) => {
+const fileFormat: (file: string) => InputFormat | "json" | null = (file) => {
   const lower = file.toLowerCase();
 
-  if (lower.endsWith(".json")) {
+  if (lower.endsWith(".vg.json")) {
+    return "vg.json";
+  }
+
+  if (lower.endsWith(".vl.json")) {
     return "vl.json";
+  }
+
+  if (lower.endsWith(".json")) {
+    return "json";
+  }
+
+  if (lower.endsWith(".ipynb")) {
+    return "ipynb";
   }
 
   if (lower.endsWith(".svg")) {
@@ -64,44 +76,78 @@ const fileFormat: (file: string) => InputFormat | null = (file) => {
   return null;
 };
 
-const invalidEncoding = (cause: unknown) =>
-  new InputError({ cause, message: "Standard input is not valid UTF-8." });
+const fileReadError = (cause: unknown) =>
+  new InputError({ cause, message: "Could not read figure input." });
 
 const stdinReadError = (cause: unknown) =>
   new InputError({ cause, message: "Could not read standard input." });
 
+const invalidEncoding = (name: string) => (cause: unknown) =>
+  new InputError({ cause, message: `${name} is not valid UTF-8.` });
+
+interface ReadFailure {
+  readonly cause?: unknown;
+}
+
+const readBounded = (
+  source: Stream.Stream<Uint8Array, ReadFailure>,
+  name: string,
+  readError: (cause: unknown) => InputError
+) =>
+  Effect.gen(function* readBoundedText() {
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    const parts: string[] = [];
+    let size = 0;
+    yield* source.pipe(
+      Stream.mapError((error) => readError(error.cause ?? error)),
+      Stream.runForEach((chunk) => {
+        size += chunk.byteLength;
+
+        if (size > MAX_INPUT_BYTES) {
+          return Effect.fail(
+            new InputError({ message: `${name} exceeds the 16 MiB limit.` })
+          );
+        }
+
+        return Effect.try({
+          catch: invalidEncoding(name),
+          try: () => parts.push(decoder.decode(chunk, { stream: true })),
+        });
+      }),
+      Effect.catchDefect((cause) => Effect.fail(readError(cause)))
+    );
+    parts.push(
+      yield* Effect.try({
+        catch: invalidEncoding(name),
+        try: () => decoder.decode(),
+      })
+    );
+
+    return parts.join("");
+  });
+
 const readStdin = Effect.gen(function* readStandardInput() {
   const { stdin } = yield* Stdio;
-  const decoder = new TextDecoder("utf-8", { fatal: true });
 
-  const parts: string[] = [];
-  let size = 0;
-  yield* stdin.pipe(
-    Stream.mapError((error) => stdinReadError(error.cause ?? error)),
-    Stream.runForEach((chunk) => {
-      size += chunk.byteLength;
-
-      if (size > MAX_STDIN_BYTES) {
-        return Effect.fail(
-          new InputError({
-            message: "Standard input exceeds the 16 MiB limit.",
-          })
-        );
-      }
-
-      return Effect.try({
-        catch: invalidEncoding,
-        try: () => parts.push(decoder.decode(chunk, { stream: true })),
-      });
-    }),
-    Effect.catchDefect((cause) => Effect.fail(stdinReadError(cause)))
-  );
-  parts.push(
-    yield* Effect.try({ catch: invalidEncoding, try: () => decoder.decode() })
-  );
-
-  return parts.join("");
+  return yield* readBounded(stdin, "Standard input", stdinReadError);
 });
+
+const readFile = (file: string, format: InputFormat | "json") =>
+  Effect.gen(function* readFigureFile() {
+    const fs = yield* FileSystem;
+
+    if (format === "ipynb") {
+      return yield* readBounded(
+        fs.stream(file),
+        "Jupyter notebook",
+        fileReadError
+      );
+    }
+
+    return yield* fs
+      .readFileString(file)
+      .pipe(Effect.mapError((error) => fileReadError(error.cause ?? error)));
+  });
 
 /** Resolves each input's diagnostic URI and defers reading until after format validation. */
 export const resolveInput = (
@@ -110,33 +156,28 @@ export const resolveInput = (
   stdinFilename: Option.Option<string>
 ) => {
   if (file === "-" && Option.isSome(inputFormat)) {
+    const format = inputFormat.value;
+
     return {
-      content: readStdin,
-      format: inputFormat.value,
-      uri: Option.getOrElse(stdinFilename, () => `stdin.${inputFormat.value}`),
+      isNotebook: format === "ipynb",
+      read: readStdin.pipe(Effect.map((content) => ({ content, format }))),
+      uri: Option.getOrElse(stdinFilename, () => `stdin.${format}`),
     };
   }
 
   const format = fileFormat(file);
 
-  const content =
+  const read =
     format === null
       ? Effect.fail(
           new InputError({
             message:
-              "Unsupported file extension. Expected .vl.json, .json, .html, .htm or .svg.",
+              "Unsupported file extension. Expected .vl.json, .vg.json, .json, .ipynb, .html, .htm or .svg.",
           })
         )
-      : FileSystem.pipe(
-          Effect.flatMap((fs) => fs.readFileString(file)),
-          Effect.mapError(
-            (failure) =>
-              new InputError({
-                cause: failure.cause ?? failure,
-                message: "Could not read figure input.",
-              })
-          )
+      : readFile(file, format).pipe(
+          Effect.map((content) => ({ content, format }))
         );
 
-  return { content, format, uri: file };
+  return { isNotebook: format === "ipynb", read, uri: file };
 };
