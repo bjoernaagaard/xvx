@@ -138,7 +138,7 @@ const BANNED_COMMAND_IMPORTS = [
 ];
 
 interface SyntaxExemptions {
-  readonly prototype?: boolean;
+  readonly prototypeAccess?: boolean;
 }
 
 interface Exemptions extends SyntaxExemptions {
@@ -302,7 +302,7 @@ const restrictProperties = ({
   ],
 });
 
-const restrictSyntax = ({ prototype = false }: SyntaxExemptions) => ({
+const restrictSyntax = ({ prototypeAccess = false }: SyntaxExemptions) => ({
   "no-restricted-syntax": [
     "error",
     { message: MESSAGES.importType, selector: "TSImportType" },
@@ -317,14 +317,16 @@ const restrictSyntax = ({ prototype = false }: SyntaxExemptions) => ({
     },
     {
       message: MESSAGES.textDecoder,
-      selector: 'NewExpression[callee.name="TextDecoder"]',
+      selector:
+        ":matches(NewExpression[callee.name='TextDecoder'], MemberExpression[property.name='TextDecoder'], MemberExpression[property.value='TextDecoder'], ObjectPattern > Property[key.name='TextDecoder'])",
     },
-    ...(prototype
+    ...(prototypeAccess
       ? []
       : [
           {
             message: MESSAGES.prototypeAccess,
-            selector: 'MemberExpression[property.name="prototype"]',
+            selector:
+              ":matches(MemberExpression[property.name='prototype'], MemberExpression[property.value='prototype'], ObjectPattern > Property[key.name='prototype'], ObjectPattern > Property[key.value='prototype'])",
           },
         ]),
   ],

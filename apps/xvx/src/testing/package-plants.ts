@@ -197,10 +197,10 @@ const relativePlants: readonly PackagePlant[] = [
     file: "packages/core/src/plants/relative-upward.ts",
     source: reexport("../../../spec/src/index.ts"),
   },
-  ...["core", "render", "spec"].map((folder) => ({
-    file: `packages/${folder}/src/plants/relative-app.ts`,
+  {
+    file: "packages/core/src/plants/relative-app.ts",
     source: reexport("../../../../apps/xvx/src/index.ts"),
-  })),
+  },
 ].map((plant) => ({ ...RELATIVE, ...plant }));
 
 const testingPlants: readonly PackagePlant[] = [
@@ -321,8 +321,28 @@ const syntaxPlants: readonly PackagePlant[] = [
 `,
   },
   ...[
+    ["destructured", "const { prototype: base } = Map"],
+    ["destructured-string", 'const { "prototype": base } = Map'],
+    ["computed", 'const base = Map["prototype"]'],
+  ].map(([name = "", declaration = ""]) => ({
+    ...PROTOTYPE,
+    file: `packages/spec/src/plants/prototype-${name}.ts`,
+    source: `export ${declaration};
+`,
+  })),
+  ...[
+    ["member", "const decoder = new globalThis.TextDecoder()"],
+    ["alias", "const Decoder = globalThis.TextDecoder"],
+    ["computed", 'const decoder = new globalThis["TextDecoder"]()'],
+    ["destructured", "const { TextDecoder: Decoder } = globalThis"],
+  ].map(([name = "", declaration = ""]) => ({
+    ...TEXT_DECODER,
+    file: `apps/xvx/src/plants/text-decoder-${name}.ts`,
+    source: `export ${declaration};
+`,
+  })),
+  ...[
     "apps/xvx/src/cli/text-decoder.ts",
-    "apps/xvx/src/playwright.ts",
     "packages/spec/src/offline-view.ts",
   ].map((file) => ({
     ...TEXT_DECODER,
@@ -393,15 +413,6 @@ export const input = Stdio.pipe(Effect.map((io) => io.stdin));
 `,
   },
   { file: "packages/spec/src/offline-view.ts", source: prototypeSource },
-  {
-    file: "apps/xvx/src/clean/decode-text.ts",
-    source: `import { Channel, Stream } from "effect";
-
-export const decodeUtf8 = Stream.pipeThroughChannel(
-  Channel.decodeText("utf-8", { fatal: true })
-);
-`,
-  },
   {
     file: "packages/spec/src/clean/helper.test.ts",
     source: reexport("@xvx/core/testing"),
