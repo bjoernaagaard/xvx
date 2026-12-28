@@ -84,10 +84,13 @@ const MESSAGES = {
     "Decode JSON through Schema.fromJsonString in packages/core/src/schema/decode.ts.",
   network: "Network calls are restricted in production code.",
   promises: "Use Effect.all, Effect.forEach, or Effect.raceFirst.",
+  prototypeAccess:
+    "Use the owner's public API. A verified gap needs a one-file exemption in oxlint.config.ts.",
   requireCall: "Use import, so that the lint can check it.",
   run: "Return the Effect. Only a runtime edge file runs it.",
   spawn: "Spawning subprocesses is restricted in production code.",
   testing: "Only tests and testing folders import test helpers.",
+  textDecoder: "Use Channel.decodeText from effect.",
   timers: "Use Effect.sleep, Effect.yieldNow, Schedule, or Clock.",
   timeout: "Use Effect.timeoutOrElse.",
   zod: "Use Schema from effect.",
@@ -134,7 +137,11 @@ const BANNED_COMMAND_IMPORTS = [
   },
 ];
 
-interface Exemptions {
+interface SyntaxExemptions {
+  readonly prototypeAccess?: boolean;
+}
+
+interface Exemptions extends SyntaxExemptions {
   readonly coreFs?: boolean;
   readonly decoders?: boolean;
   readonly jsonParse?: boolean;
@@ -150,14 +157,17 @@ interface ImportExemptions extends Exemptions {
   readonly workspace?: WorkspaceImports;
 }
 
+const matchNames = (names: readonly string[]) =>
+  names.map((name) => RegExp.escape(name)).join("|");
+
 const restrictWorkspace = ({ external, internal }: WorkspaceImports) => [
   {
     message: MESSAGES.graph,
-    regex: `^@xvx/(?!(?:${internal.join("|")})(?:/|$))`,
+    regex: `^@xvx/(?!(?:${matchNames(internal)})(?:/|$))`,
   },
   {
     message: MESSAGES.external,
-    regex: `^(?!\\.|@xvx/|(?:${external.join("|")})(?:/|$))`,
+    regex: `^(?!\\.|@xvx/|(?:${matchNames(external)})(?:/|$))`,
   },
 ];
 
@@ -292,6 +302,36 @@ const restrictProperties = ({
   ],
 });
 
+const restrictSyntax = ({ prototypeAccess = false }: SyntaxExemptions) => ({
+  "no-restricted-syntax": [
+    "error",
+    { message: MESSAGES.importType, selector: "TSImportType" },
+    {
+      message: MESSAGES.importPath,
+      selector: "ImportExpression[source.type!='Literal']",
+    },
+    {
+      message: MESSAGES.requireCall,
+      selector:
+        ":matches(TSImportEqualsDeclaration, Identifier[name=/^(?:createRequire|require)$/])",
+    },
+    {
+      message: MESSAGES.textDecoder,
+      selector:
+        ":matches(Identifier[name='TextDecoder'], MemberExpression[property.value='TextDecoder'], ObjectPattern > Property[key.value='TextDecoder'])",
+    },
+    ...(prototypeAccess
+      ? []
+      : [
+          {
+            message: MESSAGES.prototypeAccess,
+            selector:
+              ":matches(MemberExpression[property.name='prototype'], MemberExpression[property.value='prototype'], ObjectPattern > Property[key.name='prototype'], ObjectPattern > Property[key.value='prototype'])",
+          },
+        ]),
+  ],
+});
+
 const workspaceOverrides = Object.entries<WorkspaceImports>(WORKSPACES).flatMap(
   ([folder, workspace]) => {
     const baseRules =
@@ -335,6 +375,7 @@ const exempt = (files: readonly string[], options: ImportExemptions) => {
     rules: {
       ...restrictImports(options),
       ...restrictProperties({ ...options, coreFs }),
+      ...restrictSyntax(options),
     },
   };
 };
@@ -368,5 +409,6 @@ export const xvxLintPolicy = {
   exempt,
   restrictImports,
   restrictProperties,
+  restrictSyntax,
   workspaceOverrides,
 };

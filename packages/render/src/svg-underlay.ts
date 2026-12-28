@@ -59,7 +59,7 @@ export const collectSvgUnderlayCandidates = ({
       : ("outside" as const);
   };
 
-  // Gap: Browsers expose no API to test whether a point survives an SVG clip-path, so resolve userSpaceOnUse url(#id) geometry via native isPointInFill and return uncertain for transformed or even-odd clip forms.
+  // Gap: elementsFromPoint honors clip-path but returns nothing outside the viewport and skips pointer-events: none, so resolve userSpaceOnUse url(#id) geometry via native isPointInFill and return uncertain for transformed or even-odd clip forms. https://www.w3.org/TR/cssom-view-1/#dom-document-elementsfrompoint
   const evaluateClipPath = (
     ancestor: Element,
     clipValue: string,

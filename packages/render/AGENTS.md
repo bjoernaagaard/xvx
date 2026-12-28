@@ -1,6 +1,6 @@
 # `@xvx/render` agent guide
 
-Layer 1 rendered HTML/SVG figure linter. May import `@xvx/core` only (never `@xvx/spec` or `@xvx/cli`). This is the only package whose `tsconfig.json` includes `"DOM"`.
+Layer 1 rendered HTML/SVG figure linter. May import `@xvx/core` only (never `@xvx/spec` or `xvx-lint`). This is the only package whose `tsconfig.json` includes `"DOM"`.
 
 ## Ownership
 

@@ -287,9 +287,10 @@ describe("lintRenderedPage frame failures", () => {
   effectTest(
     "fails at once for frames that cannot run scripts",
     Effect.gen(function* checkObstacles() {
-      // Upstream: Chrome 159 crashes when a sandboxed srcdoc frame is the first frame of an about:blank page, so another frame loads before it.
+      const siblingLoadedBeforeSandbox = iframe("sibling", CLEAN);
+
       const page = yield* openPage(
-        `${iframe("first", CLEAN)}${iframe("sandboxed", defects("in"), "sandbox")}`
+        `${siblingLoadedBeforeSandbox}${iframe("sandboxed", defects("in"), "sandbox")}`
       );
 
       const frame = yield* getFrame(page, "sandboxed");

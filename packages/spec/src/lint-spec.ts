@@ -1,11 +1,12 @@
-import { Document, Spectral } from "@stoplight/spectral-core";
-import type { IRuleResult, RulesetDefinition } from "@stoplight/spectral-core";
+import { Document, Ruleset, Spectral } from "@stoplight/spectral-core";
+import type { IRuleResult } from "@stoplight/spectral-core";
 import { Json } from "@stoplight/spectral-parsers";
 import { Resolver } from "@stoplight/spectral-ref-resolver";
 import { formatRuleCitations, getRuleMetadata } from "@xvx/core";
 import type { Diagnostic, DiagnosticSeverity } from "@xvx/core";
 import { Effect, Result } from "effect";
 
+import { MAX_PIE_SLICES } from "./compiled-marks.ts";
 import { isGroupPath } from "./raw-rules.ts";
 import {
   VEGA_RULESET,
@@ -17,11 +18,11 @@ import { prepareVegaSource } from "./spec-source.ts";
 import { evaluateVegaSpec, runVega } from "./vega-eval.ts";
 import type { EvaluatedVegaSpec } from "./vega-eval.ts";
 
-const MAX_PIE_SLICES = 5;
+const liteChecks = new Ruleset(XVX_SPECTRAL_RULESET);
+const vegaValidation = new Ruleset(VEGA_VALIDATION);
+const vegaChecks = new Ruleset(VEGA_RULESET);
 
-const OFFLINE_RESOLVER = new Resolver({ resolvers: {} });
-
-const runSpectral = (source: string, uri: string, ruleset: RulesetDefinition) =>
+const runSpectral = (source: string, uri: string, ruleset: Ruleset) =>
   Effect.tryPromise({
     catch: () =>
       new SpecLintError({
@@ -29,12 +30,13 @@ const runSpectral = (source: string, uri: string, ruleset: RulesetDefinition) =>
         stage: "spectral",
       }),
     try: async () => {
-      const spectral = new Spectral({ resolver: OFFLINE_RESOLVER });
+      const spectral = new Spectral({
+        resolver: new Resolver({ resolvers: {} }),
+      });
+
       spectral.setRuleset(ruleset);
 
-      const doc = new Document(source, Json, uri);
-
-      return await spectral.run(doc);
+      return await spectral.run(new Document(source, Json, uri));
     },
   });
 
@@ -164,7 +166,7 @@ const checkPieCardinality = (evaluated: EvaluatedVegaSpec, uri: string) => {
   const diagnostics: Diagnostic[] = [];
 
   for (const pie of evaluated.pieMarks) {
-    if (pie.sliceCount === null) {
+    if (pie.unresolved) {
       diagnostics.push({
         citation: formatRuleCitations(ruleId),
         fix: pie.blocked
@@ -181,17 +183,19 @@ const checkPieCardinality = (evaluated: EvaluatedVegaSpec, uri: string) => {
           meta?.expectation ??
           "Part-to-whole arc charts become hard to compare beyond five categories.",
       });
-      continue;
     }
 
-    if (pie.sliceCount > MAX_PIE_SLICES) {
+    if (pie.failingPanelCount > 0) {
       diagnostics.push({
         citation: formatRuleCitations(ruleId),
         fix:
           meta?.remediation ??
           "Use a sorted horizontal bar chart for more than five categories, or group minor categories into an explicit 'Other' slice.",
         location: { path: "data.values", uri },
-        message: `Pie/donut arc chart renders ${pie.sliceCount} slices (XVX default maximum ${MAX_PIE_SLICES}).`,
+        message:
+          pie.panelCount > 1
+            ? `Pie/donut arc chart exceeds ${MAX_PIE_SLICES} slices in ${pie.failingPanelCount} of ${pie.panelCount} panels (maximum ${pie.sliceCount} slices).`
+            : `Pie/donut arc chart renders ${pie.sliceCount} slices (XVX default maximum ${MAX_PIE_SLICES}).`,
         outcome: "failed",
         ruleId,
         severity: meta?.defaultSeverity ?? "warning",
@@ -366,7 +370,7 @@ const evaluationNotice = (
 /** Lints a Vega-Lite JSON specification offline using Spectral rules and native Vega evaluation. */
 export const lintVegaLiteSpec = (source: string, uri: string) =>
   Effect.gen(function* lintSpec() {
-    const results = yield* runSpectral(source, uri, XVX_SPECTRAL_RULESET);
+    const results = yield* runSpectral(source, uri, liteChecks);
 
     const diagnostics: Diagnostic[] = results.map((result) =>
       mapSpectralResult(result, uri)
@@ -404,13 +408,9 @@ export const lintVegaLiteSpec = (source: string, uri: string) =>
  */
 export const lintVegaSpec = (source: string, uri: string) =>
   Effect.gen(function* lintRaw() {
-    const { spec, validationSource, legacy } = yield* prepareVegaSource(source);
+    const { spec, legacy } = yield* prepareVegaSource(source);
 
-    const validation = yield* runSpectral(
-      validationSource,
-      uri,
-      VEGA_VALIDATION
-    );
+    const validation = yield* runSpectral(source, uri, vegaValidation);
 
     if (validation.length > 0) {
       if (legacy) {
@@ -423,7 +423,7 @@ export const lintVegaSpec = (source: string, uri: string) =>
       });
     }
 
-    const results = yield* runSpectral(source, uri, VEGA_RULESET);
+    const results = yield* runSpectral(source, uri, vegaChecks);
 
     const diagnostics = results
       .filter(

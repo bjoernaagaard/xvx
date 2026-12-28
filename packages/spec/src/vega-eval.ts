@@ -1,15 +1,15 @@
 import { decodeLenient } from "@xvx/core";
 import { Effect, pipe, Predicate, Schema } from "effect";
-import { loader, logger, None, parse } from "vega";
-import type { Spec, View } from "vega";
+import { Error as VegaError, extent, loader, logger, None, parse } from "vega";
+import type { Scene, Spec, View } from "vega";
 import { compile } from "vega-lite";
 import type { TopLevelSpec } from "vega-lite";
 
 import { scaleOrigin } from "./bar-channels.ts";
 import { collectCompiledTargets } from "./compiled-marks.ts";
-import type { CompiledTargets } from "./compiled-marks.ts";
+import type { CompiledTargets, RealizedPieMark } from "./compiled-marks.ts";
 import {
-  collectScaleDatasets,
+  collectBlockedScales,
   dataSetSchema,
   extendDatasetLineage,
 } from "./dataset-lineage.ts";
@@ -37,11 +37,6 @@ export interface MagnitudeBarCheck {
   readonly scaleName: string;
 }
 
-export interface RealizedPieMark {
-  readonly blocked: boolean;
-  readonly sliceCount: number | null;
-}
-
 export interface EvaluatedVegaSpec {
   readonly blockedExternal: boolean;
   readonly hasUnresolvedProjection: boolean;
@@ -64,7 +59,7 @@ const isScaleWithDomain = (value: unknown): value is ScaleWithDomain =>
 
 const readScaleDomainFromView = (view: View, scaleName: string) =>
   Effect.try({
-    catch: () => new SpecLintError({ cause: scaleName, stage: "evaluate" }),
+    catch: evaluationError,
     try: () => {
       const candidate: unknown = view.scale(scaleName);
 
@@ -87,7 +82,7 @@ const readScaleDomainFromView = (view: View, scaleName: string) =>
         return null;
       }
 
-      return [Math.min(...nums), Math.max(...nums)] as const;
+      return extent(nums);
     },
   }).pipe(
     Effect.flatMap((pair) =>
@@ -98,14 +93,19 @@ const readScaleDomainFromView = (view: View, scaleName: string) =>
     Effect.orElseSucceed(() => null)
   );
 
-const readDataRowCount = (view: View, dataName: string) => {
-  try {
-    const rows: unknown = view.data(dataName);
+// Gap: View.scenegraph() returns a Scenegraph wrapper, while the declared return type is Scene (https://github.com/vega/vega/blob/main/packages/vega-typings/types/runtime/index.d.ts).
+const isGroupScene = (value: unknown): value is Scene =>
+  Predicate.isObject(value) &&
+  "marktype" in value &&
+  value["marktype"] === "group" &&
+  "items" in value &&
+  Array.isArray(value["items"]);
 
-    return Array.isArray(rows) ? rows.length : null;
-  } catch {
-    return null;
-  }
+const sceneRoot = (view: View) => {
+  const graph = view.scenegraph();
+  const root = "root" in graph ? graph.root : graph;
+
+  return isGroupScene(root) ? root : undefined;
 };
 
 const failExternal = (kind: string): never => {
@@ -153,20 +153,22 @@ export const runVega = (compiled: Spec, raw: boolean) =>
         blockedExternal = true;
       });
 
-      const vegaLogger = logger(None);
       let error: SpecLintError | undefined;
-      vegaLogger.error = (cause: unknown) => {
-        error =
-          cause instanceof Error &&
-          cause.message.startsWith("Unrecognized scheme name:")
-            ? new SpecLintError({
-                cause: "Unsupported color scheme",
-                stage: "scheme",
-              })
-            : evaluationError(cause);
 
-        return vegaLogger;
-      };
+      const vegaLogger = logger(
+        VegaError,
+        "error",
+        (_method, _level, [cause]) => {
+          error =
+            cause instanceof Error &&
+            cause.message.startsWith("Unrecognized scheme name:")
+              ? new SpecLintError({
+                  cause: "Unsupported color scheme",
+                  stage: "scheme",
+                })
+              : evaluationError(cause);
+        }
+      );
 
       const view = yield* Effect.acquireRelease(
         Effect.try({
@@ -231,10 +233,14 @@ export const runVega = (compiled: Spec, raw: boolean) =>
       );
 
       const rootLineage = extendDatasetLineage(parsedRootData);
-      const rootScaleDatasets = collectScaleDatasets(compiled.scales);
+
+      const rootBlockedScales = collectBlockedScales(
+        compiled.scales,
+        rootLineage.blockedDatasets
+      );
 
       const targets: CompiledTargets = {
-        arcMarks: [],
+        pieMarks: [],
         bars: [],
         hasMercatorChoropleth: false,
         hasUnresolvedProjection: false,
@@ -244,11 +250,12 @@ export const runVega = (compiled: Spec, raw: boolean) =>
       };
 
       collectCompiledTargets(
-        compiled.marks ?? [],
+        compiled,
         {
           raw,
           lineage: rootLineage,
-          localData: new Set(),
+          scenes: [sceneRoot(view)],
+          blockedGroup: false,
           localScales: new Set(),
           defaultProjection,
           projections: rootProjections,
@@ -258,7 +265,7 @@ export const runVega = (compiled: Spec, raw: boolean) =>
               scaleOrigin(scale),
             ])
           ),
-          scaleDatasets: rootScaleDatasets,
+          blockedScales: rootBlockedScales,
           scales: rootScales,
         },
         targets
@@ -296,17 +303,6 @@ export const runVega = (compiled: Spec, raw: boolean) =>
         )
       );
 
-      const pieMarks = targets.arcMarks.map(
-        (arc) =>
-          ({
-            blocked: arc.blocked,
-            sliceCount:
-              arc.blocked || arc.local
-                ? null
-                : readDataRowCount(view, arc.dataName),
-          }) satisfies RealizedPieMark
-      );
-
       return {
         blockedExternal,
         hasUnresolvedProjection: targets.hasUnresolvedProjection,
@@ -314,13 +310,14 @@ export const runVega = (compiled: Spec, raw: boolean) =>
         hasQuantitativeChoropleth: targets.hasQuantitativeChoropleth,
         hasUnresolvedBarMark: targets.hasUnresolvedBarMark,
         magnitudeBars,
-        pieMarks,
+        pieMarks: targets.pieMarks,
         verticalTimeSeriesMarks: targets.verticalTimeSeriesMarks,
       } satisfies EvaluatedVegaSpec;
     })
   );
 
-const compilerError = (cause: unknown) => {
+// WARNING: Compiler messages may embed rejected input. Only return fixed descriptions.
+const redactCompileError = (cause: unknown) => {
   const category =
     cause instanceof Error
       ? [
@@ -332,7 +329,10 @@ const compilerError = (cause: unknown) => {
       : undefined;
 
   return new SpecLintError({
-    cause: category ?? "Invalid Vega-Lite input",
+    cause:
+      category === "Invalid specification"
+        ? "Invalid specification. Expected a mark or composition."
+        : (category ?? "Invalid Vega-Lite input"),
     stage: "compile",
   });
 };
@@ -346,7 +346,7 @@ export const evaluateVegaSpec = (source: string) =>
     )(source);
 
     const compiled = yield* Effect.try({
-      catch: compilerError,
+      catch: redactCompileError,
       try: () => compile(topLevelSpec, { logger: logger(None) }).spec,
     });
 

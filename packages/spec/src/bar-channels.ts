@@ -1,9 +1,9 @@
 import { Predicate, Schema } from "effect";
-import { parseExpression } from "vega";
+import { array, parseExpression } from "vega";
 
 import type { InheritedContext } from "./compiled-marks.ts";
 import type { scaleTypeSchema } from "./dataset-lineage.ts";
-import { endpointObjectSchema, toRuleArray } from "./mark-encoding.ts";
+import { endpointObjectSchema } from "./mark-encoding.ts";
 import type {
   channelsSchema,
   EndpointObject,
@@ -107,14 +107,14 @@ interface VisitableExpression {
   ) => number | undefined;
 }
 
-// Gap: Vega AST nodes implement visit in addition to the declared ESTree fields.
+// Gap: Vega AST nodes implement visit in addition to the declared ESTree fields (https://github.com/vega/vega/blob/main/packages/vega-expression/index.d.ts).
 const isVisitable = (ast: unknown): ast is VisitableExpression =>
   Predicate.isObject(ast) &&
   "visit" in ast &&
   Predicate.isFunction(ast["visit"]);
 
 const dynamic = (rule: ProductionRule | undefined) =>
-  toRuleArray(rule).some((entry) => {
+  array(rule).some((entry) => {
     if (entry.signal === undefined) {
       return false;
     }
@@ -132,7 +132,7 @@ const dynamic = (rule: ProductionRule | undefined) =>
   });
 
 const scaledField = (rule: ProductionRule | undefined, ctx: InheritedContext) =>
-  toRuleArray(rule).some(
+  array(rule).some(
     (entry) => entry.field !== undefined && isMagnitude(ctx, entry.scale)
   );
 
@@ -152,7 +152,7 @@ const ambiguous = (
 
   return (
     scaledField(first, ctx) &&
-    toRuleArray(length).some((entry) => entry.signal !== undefined)
+    array(length).some((entry) => entry.signal !== undefined)
   );
 };
 

@@ -15,15 +15,6 @@ export const usageToStderr = CliOutput.layerPresenter({
       : CliOutput.defaultPresenter.present(event),
 });
 
-const SPEC_CATEGORIES = [
-  "Invalid field predicate",
-  "Invalid month",
-  "Invalid specification",
-  "Unexpected end of input",
-];
-
-const PAYLOAD_START = /[:{["'`]/u;
-
 const readReason = (cause: unknown) => {
   const reason = Predicate.hasProperty(cause, "message")
     ? cause.message
@@ -32,30 +23,7 @@ const readReason = (cause: unknown) => {
   return Predicate.isString(reason) ? reason : "";
 };
 
-// WARNING: Vega-Lite and its expression parser embed input anywhere in an error message, so only known categories of a thrown error are printed.
-const describeSpecCause = (cause: unknown) => {
-  const reason = readReason(cause);
-
-  const category = SPEC_CATEGORIES.find((prefix) => reason.startsWith(prefix));
-
-  if (category === "Invalid specification") {
-    return `${category}. Expected a mark or composition.`;
-  }
-
-  if (category !== undefined) {
-    return category;
-  }
-
-  return Predicate.isString(cause)
-    ? (cause.split(PAYLOAD_START, 1)[0] ?? "").trim()
-    : "Invalid Vega-Lite input";
-};
-
 const describeCause = (error: Error) => {
-  if (Predicate.isTagged(error, "SpecLintError")) {
-    return describeSpecCause(error.cause);
-  }
-
   const [line = ""] = Bun.stripANSI(readReason(error.cause))
     .trim()
     .split(/[\r\n]/u, 1);

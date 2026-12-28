@@ -1,4 +1,5 @@
 import { Predicate, Schema } from "effect";
+import { array } from "vega";
 
 const scaleDomainFieldRefSchema = Schema.Struct({
   data: Schema.optional(Schema.String),
@@ -100,9 +101,7 @@ const applyDatasetEntry = (
 ) => {
   const { blockedDatasets, pieDatasets, hierarchies, dynamicStacks } = flags;
 
-  const sources = Predicate.isString(dataset.source)
-    ? [dataset.source]
-    : (dataset.source ?? []);
+  const sources = array(dataset.source);
 
   const bins = new Set(
     sources.flatMap((name) => [...(binFields.get(name) ?? [])])
@@ -112,29 +111,25 @@ const applyDatasetEntry = (
     sources.flatMap((name) => [...(stackFields.get(name) ?? [])])
   );
 
-  if (
-    dataset.url !== undefined ||
-    sources.some((name) => blockedDatasets.has(name))
-  ) {
+  const parentBlocked = blockedDatasets.has(dataset.name);
+
+  for (const names of Object.values(flags)) {
+    if (sources.some((name) => names.has(name))) {
+      names.add(dataset.name);
+    } else {
+      names.delete(dataset.name);
+    }
+  }
+
+  if (dataset.url !== undefined) {
     blockedDatasets.add(dataset.name);
   }
 
-  if (
-    sources.some((name) => pieDatasets.has(name)) ||
-    dataset.transform?.some((step) => step.type === "pie") === true
-  ) {
-    pieDatasets.add(dataset.name);
-  }
-
-  if (sources.some((name) => hierarchies.has(name))) {
-    hierarchies.add(dataset.name);
-  }
-
-  if (sources.some((name) => dynamicStacks.has(name))) {
-    dynamicStacks.add(dataset.name);
-  }
-
   for (const step of dataset.transform ?? []) {
+    if (step.type === "pie") {
+      pieDatasets.add(dataset.name);
+    }
+
     if (HIERARCHY.has(step.type ?? "")) {
       hierarchies.add(dataset.name);
     }
@@ -148,7 +143,9 @@ const applyDatasetEntry = (
     if (
       step.type === "lookup" &&
       step.from !== undefined &&
-      blockedDatasets.has(step.from)
+      (step.from === dataset.name
+        ? parentBlocked
+        : blockedDatasets.has(step.from))
     ) {
       blockedDatasets.add(dataset.name);
     }
@@ -161,14 +158,18 @@ const applyDatasetEntry = (
 /** Builds per-dataset `bin`, `stack`, and external-URL lineage maps across Vega dataset chains. */
 export const extendDatasetLineage = (
   datasets: readonly DataSet[] | undefined,
-  parent?: DatasetLineage
+  parent?: DatasetLineage,
+  facet?: { readonly name: string; readonly data: string }
 ) => {
   const binFields = new Map<string, Set<string>>();
   const stackFields = new Map<string, Set<string>>();
-  const blockedDatasets = new Set<string>(parent?.blockedDatasets);
-  const pieDatasets = new Set<string>(parent?.pieDatasets);
-  const hierarchies = new Set(parent?.hierarchies);
-  const dynamicStacks = new Set(parent?.dynamicStacks);
+
+  const flags = {
+    blockedDatasets: new Set(parent?.blockedDatasets),
+    pieDatasets: new Set(parent?.pieDatasets),
+    hierarchies: new Set(parent?.hierarchies),
+    dynamicStacks: new Set(parent?.dynamicStacks),
+  };
 
   for (const [name, fields] of parent?.binFields ?? []) {
     binFields.set(name, new Set(fields));
@@ -178,42 +179,44 @@ export const extendDatasetLineage = (
     stackFields.set(name, new Set(fields));
   }
 
+  if (facet) {
+    applyDatasetEntry(
+      { name: facet.name, source: facet.data },
+      binFields,
+      stackFields,
+      flags
+    );
+  }
+
   for (const dataset of datasets ?? []) {
-    applyDatasetEntry(dataset, binFields, stackFields, {
-      blockedDatasets,
-      pieDatasets,
-      hierarchies,
-      dynamicStacks,
-    });
+    applyDatasetEntry(dataset, binFields, stackFields, flags);
   }
 
   return {
+    ...flags,
     binFields,
-    blockedDatasets,
     stackFields,
-    pieDatasets,
-    hierarchies,
-    dynamicStacks,
   } satisfies DatasetLineage;
 };
 
-/** Extracts dataset names referenced by a compiled Vega scale domain. */
-export const collectScaleDatasets = (
+/** Marks scales whose defining-scope domain references a blocked dataset, preserving inherited blocked state across shadowed child scopes. */
+export const collectBlockedScales = (
   rawScales: readonly unknown[] | undefined,
-  parent?: ReadonlyMap<string, ReadonlySet<string>>
+  blockedDatasets: ReadonlySet<string>,
+  parent?: ReadonlySet<string>
 ) => {
-  const result = new Map<string, ReadonlySet<string>>(parent);
+  const result = new Set<string>(parent);
 
   for (const rawScale of rawScales ?? []) {
     if (!Schema.is(scaleTypeSchema)(rawScale)) {
       continue;
     }
 
-    const refs = new Set<string>();
+    const refs: string[] = [];
 
     if (Schema.is(scaleDomainSchema)(rawScale.domain)) {
       if (rawScale.domain.data !== undefined) {
-        refs.add(rawScale.domain.data);
+        refs.push(rawScale.domain.data);
       }
 
       for (const fieldRef of rawScale.domain.fields ?? []) {
@@ -221,12 +224,16 @@ export const collectScaleDatasets = (
           Schema.is(scaleDomainFieldRefSchema)(fieldRef) &&
           fieldRef.data !== undefined
         ) {
-          refs.add(fieldRef.data);
+          refs.push(fieldRef.data);
         }
       }
     }
 
-    result.set(rawScale.name, refs);
+    if (refs.some((name) => blockedDatasets.has(name))) {
+      result.add(rawScale.name);
+    } else {
+      result.delete(rawScale.name);
+    }
   }
 
   return result;

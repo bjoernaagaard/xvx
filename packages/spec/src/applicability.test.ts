@@ -389,13 +389,28 @@ describe("offline applicability", () => {
       };
 
       const result = yield* raw({
-        data: [tree, { name: "t", source: "hierarchy" }],
+        data: [
+          tree,
+          { name: "t", source: "hierarchy" },
+          { name: "slices", values, transform: [{ type: "pie", field: "v" }] },
+        ],
         marks: [
           {
             type: "arc",
             from,
             encode: {
               enter: { startAngle: { field: "x0" }, endAngle: { field: "x1" } },
+            },
+            zindex: 1,
+          },
+          {
+            type: "arc",
+            from: { data: "slices" },
+            encode: {
+              enter: {
+                startAngle: { field: "startAngle" },
+                endAngle: { field: "endAngle" },
+              },
             },
           },
         ],
@@ -409,8 +424,8 @@ describe("offline applicability", () => {
     Effect.gen(function* canvas() {
       const config = {
         range: {
-          heatmap: { scheme: "rainbow" },
-          ramp: { scheme: { name: "turbo" } },
+          heatmap: { scheme: "turbo" },
+          ramp: { scheme: "rainbow" },
         },
       };
 
@@ -422,6 +437,16 @@ describe("offline applicability", () => {
       });
 
       expect(ramp).toMatchObject([rainbow, rainbow]);
+      expect(ramp[0]?.location.path).toBe("config.range.heatmap.scheme");
+
+      const invalid = yield* Effect.flip(
+        raw({ config: { range: { heatmap: { scheme: { name: "turbo" } } } } })
+      );
+
+      expect(invalid).toMatchObject({
+        stage: "spectral",
+        cause: "Invalid Vega specification",
+      });
 
       const first = yield* raw({
         config,
