@@ -34,6 +34,25 @@ interface FacetScalesInput {
   };
 }
 
+/** Bounds pairwise comparisons for untrusted categorical palettes. */
+export const checkPalette = (range: readonly string[]) => {
+  if (range.length > 128) {
+    return [{ message: "Palette exceeds the offline comparison limit." }];
+  }
+
+  const [first] = findIndistinguishablePalettePairs(range);
+
+  if (first === undefined) {
+    return [];
+  }
+
+  return [
+    {
+      message: `Palette colors ${first.colorA} and ${first.colorB} are hard to distinguish under ${first.deficiency} (deltaE2000=${first.deltaE2000.toFixed(1)}).`,
+    },
+  ] satisfies IFunctionResult[];
+};
+
 /** Spectral function checking discrete color or fill ranges for CVD indistinguishability. */
 export const paletteCvdFunction = createRulesetFunction<
   ColorEncodingInput,
@@ -69,17 +88,7 @@ export const paletteCvdFunction = createRulesetFunction<
       return [];
     }
 
-    const [first] = findIndistinguishablePalettePairs(targetVal.scale.range);
-
-    if (first === undefined) {
-      return [];
-    }
-
-    return [
-      {
-        message: `Palette colors ${first.colorA} and ${first.colorB} are hard to distinguish under ${first.deficiency} (deltaE2000=${first.deltaE2000.toFixed(1)}).`,
-      },
-    ] satisfies IFunctionResult[];
+    return checkPalette(targetVal.scale.range);
   }
 );
 

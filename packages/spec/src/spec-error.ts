@@ -3,7 +3,7 @@ import { Data, Runtime } from "effect";
 /** Failure during declarative figure spec compilation or linting. */
 export class SpecLintError extends Data.TaggedError("SpecLintError")<{
   readonly cause: unknown;
-  readonly stage: "compile" | "evaluate" | "spectral";
+  readonly stage: "compile" | "evaluate" | "spectral" | "limits" | "scheme";
 }> {
   override readonly [Runtime.errorExitCode] = 3;
 
