@@ -124,26 +124,24 @@ const runBatches = async () => {
     Bun.write(svg, badSvg),
   ]);
 
-  const [specs, text, mixedFailure, unsupported, cleanBatch, single] =
-    await Promise.all([
-      checkJson(clean, plain, truncated),
-      runCli(["check", plain, truncated]),
-      checkJson("missing.html", plain, malformed, "bad.csv", truncated),
-      checkJson(...unknownFiles),
-      checkJson(clean, clean),
-      checkJson(plain),
-    ]);
-
-  const rendered = await checkJson(html, page, svg);
-
-  const mixed = await runCli([
-    "check",
-    svg,
-    plain,
-    "bad.pdf",
-    html,
-    "--format",
-    "sarif",
+  const [
+    specs,
+    text,
+    mixedFailure,
+    unsupported,
+    cleanBatch,
+    single,
+    rendered,
+    mixed,
+  ] = await Promise.all([
+    checkJson(clean, plain, truncated),
+    runCli(["check", plain, truncated]),
+    checkJson("missing.html", plain, malformed, "bad.csv", truncated),
+    checkJson(...unknownFiles),
+    checkJson(clean, clean),
+    checkJson(plain),
+    checkJson(html, page, svg),
+    runCli(["check", svg, plain, "bad.pdf", html, "--format", "sarif"]),
   ]);
 
   return {
@@ -166,26 +164,29 @@ const runStdinChecks = async () => {
   const emptyFile = path.join(fixtureDir, "empty.svg");
   await Bun.write(emptyFile, "");
 
-  const invalidSvgs = await Promise.all([
-    checkJson(emptyFile),
-    checkStdin("svg", ""),
-    checkStdin("svg", "  \n\t "),
-    checkStdin("svg", "not svg"),
-    checkStdin("svg", "<html><body>hi</body></html>"),
-    checkStdin("svg", '<!-- <svg/> --><div title="<svg>"></div><svgx/>'),
-  ]);
-
-  const usage = await Promise.all([
-    checkJson("not-read.png", "-"),
-    checkJson("-", "-", "--input-format", "svg"),
-    checkJson("not-read.png", "--input-format", "html"),
-    checkJson("not-read.png", "--stdin-filename", "plot.svg"),
-    checkJson("-", "--input-format", "png"),
-    checkJson(),
-  ]);
-
-  const [spec, namedSpec, validSpec, invalid, incomplete, oversized] =
-    await Promise.all([
+  const [
+    invalidSvgs,
+    usage,
+    [spec, namedSpec, validSpec, invalid, incomplete, oversized],
+    [svg, html],
+  ] = await Promise.all([
+    Promise.all([
+      checkJson(emptyFile),
+      checkStdin("svg", ""),
+      checkStdin("svg", "  \n\t "),
+      checkStdin("svg", "not svg"),
+      checkStdin("svg", "<html><body>hi</body></html>"),
+      checkStdin("svg", '<!-- <svg/> --><div title="<svg>"></div><svgx/>'),
+    ]),
+    Promise.all([
+      checkJson("not-read.png", "-"),
+      checkJson("-", "-", "--input-format", "svg"),
+      checkJson("not-read.png", "--input-format", "html"),
+      checkJson("not-read.png", "--stdin-filename", "plot.svg"),
+      checkJson("-", "--input-format", "png"),
+      checkJson(),
+    ]),
+    Promise.all([
       checkStdin("vl.json", badSpec),
       checkStdin(
         "vl.json",
@@ -202,24 +203,19 @@ const runStdinChecks = async () => {
         new Uint8Array(16 * 1024 * 1024 + 1).fill(97),
         true
       ),
-    ]);
+    ]),
+    Promise.all([checkStdin("svg", badSvg), checkStdin("html", badHtml)]),
+  ]);
 
-  const svg = await checkStdin("svg", badSvg);
-  const html = await checkStdin("html", badHtml);
-
-  const validSvg = await checkStdin(
-    "svg",
-    `<?xml version="1.0"?><!DOCTYPE svg><!-- chart -->${cleanSvg}`,
-    "--stdin-filename",
-    "custom.svg"
-  );
-
-  const validHtml = await checkStdin(
-    "html",
-    cleanHtml,
-    "--stdin-filename",
-    "custom.html"
-  );
+  const [validSvg, validHtml] = await Promise.all([
+    checkStdin(
+      "svg",
+      `<?xml version="1.0"?><!DOCTYPE svg><!-- chart -->${cleanSvg}`,
+      "--stdin-filename",
+      "custom.svg"
+    ),
+    checkStdin("html", cleanHtml, "--stdin-filename", "custom.html"),
+  ]);
 
   return {
     html,
@@ -253,8 +249,12 @@ beforeAll(async () => {
     Bun.write(path.join(fixtureDir, "clean.svg"), cleanSvg),
   ]);
 
-  [rulesRes, specRes, svgRes, lintFail, usageFail, missingFile, badJson] =
-    await Promise.all([
+  [
+    [rulesRes, specRes, svgRes, lintFail, usageFail, missingFile, badJson],
+    batches,
+    streams,
+  ] = await Promise.all([
+    Promise.all([
       runCli(["rules", "--format", "json", "--profile", "strict"]),
       runCli([
         "check",
@@ -267,8 +267,10 @@ beforeAll(async () => {
       runCli(["check", "--unknown-flag"]),
       runCli(["check", path.join(fixtureDir, "does-not-exist.json")]),
       runCli(["check", path.join(fixtureDir, "malformed.json")]),
-    ]);
-  [batches, streams] = await Promise.all([runBatches(), runStdinChecks()]);
+    ]),
+    runBatches(),
+    runStdinChecks(),
+  ]);
 }, 30_000);
 
 afterAll(async () => {
