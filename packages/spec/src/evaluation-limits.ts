@@ -1,13 +1,13 @@
-import { Predicate } from "effect";
-import type { Runtime } from "vega";
+import { Predicate, Schema } from "effect";
+import type { Runtime, Scope } from "vega";
 import { expressionInterpreter } from "vega-interpreter";
 
 import { SpecLintError } from "./spec-error.ts";
 
-const MAX_VALUES = 50_000;
+export const MAX_WORK = 2_000_000;
+export const MAX_VALUES = 50_000;
 
 const UNBOUNDED = new Set([
-  "cross",
   "force",
   "wordcloud",
   "contour",
@@ -15,14 +15,9 @@ const UNBOUNDED = new Set([
   "isocontour",
 ]);
 
-const UNSUPPORTED_CALLS = new Set([
-  "timeSequence",
-  "utcSequence",
-  "modify",
-  "setdata",
-]);
+const UNSUPPORTED_CALLS = new Set(["timeSequence", "utcSequence"]);
 
-const stop = (): never => {
+export const stop = (): never => {
   throw new SpecLintError({
     cause: "Offline evaluation limit",
     stage: "limits",
@@ -109,7 +104,7 @@ type Build = (
 
 /** Checks native Vega ASTs before interpretation and budgets work per View, including nested groups. */
 export const boundedInterpreter = () => {
-  let remaining = 2_000_000;
+  let remaining = MAX_WORK;
 
   const guard =
     (build: Build) =>
@@ -156,7 +151,8 @@ interface RuntimeParams extends Sequence {
   readonly maxbins?: unknown;
   readonly base?: unknown;
   readonly schemeCount?: unknown;
-  readonly cross?: unknown;
+  readonly minsteps?: unknown;
+  readonly maxsteps?: unknown;
   readonly count?: unknown;
   readonly format?: unknown;
   readonly steps?: unknown;
@@ -175,68 +171,125 @@ const isReference = (value: unknown): value is { $ref: string | number } =>
 const checkBins = (params: RuntimeParams) => {
   if (
     !within(params.maxbins ?? 20, 1, MAX_VALUES) ||
-    !within(params.base ?? 10, 2, 1000) ||
-    !within(params.step ?? 1, Number.MIN_VALUE, Number.MAX_VALUE)
+    !within(params.base ?? 10, 2, 1000)
   ) {
     stop();
   }
 };
 
-const checkScale = (
-  { bins, schemeCount }: RuntimeParams,
-  operators: Runtime["operators"]
-) => {
-  if (!within(schemeCount ?? 1, 1, MAX_VALUES)) {
+const formatType = Schema.Literals(["json", "topojson", "treejson"]);
+
+const isJsonFormat = Schema.is(
+  Schema.Struct({
+    type: Schema.optional(formatType),
+    signal: Schema.optional(Schema.Never),
+  })
+);
+
+const formatExpression = Schema.Struct({
+  type: Schema.Literal("ObjectExpression"),
+  properties: Schema.Array(
+    Schema.Struct({
+      key: Schema.Struct({ value: Schema.String }),
+      value: Schema.Struct({
+        type: Schema.String,
+        value: Schema.optional(Schema.Unknown),
+      }),
+    })
+  ),
+});
+
+/** Permits only explicit JSON readers or Vega's default JSON reader. */
+export const checkFormat = (value: RuntimeParams["format"]) => {
+  // SAFETY: d3-dsv compiles a row converter from the input header.
+  if (value !== undefined && !isJsonFormat(value)) {
     stop();
   }
+};
 
-  if (bins === undefined || Array.isArray(bins)) {
+const checkLoad = ({ format }: RuntimeParams, flow: Runtime) => {
+  if (!isReference(format)) {
+    checkFormat(format);
+
     return;
   }
 
-  const proxy = isReference(bins)
-    ? operators.find((op) => op.id === bins.$ref)
-    : undefined;
+  const op = flow.operators.find((entry) => entry.id === format.$ref);
+  const ast = op?.type === "operator" ? op.update?.ast : undefined;
 
-  const source = proxy?.type === "proxy" ? proxy.params?.["value"] : undefined;
+  const properties = Schema.is(formatExpression)(ast) ? ast.properties : stop();
 
-  const bin = isReference(source)
-    ? operators.find((op) => op.id === source.$ref)
-    : undefined;
-
-  const settings: RuntimeParams = bin?.params ?? {};
-
-  if (
-    bin?.type !== "bin" ||
-    settings.step !== undefined ||
-    settings.steps !== undefined
-  ) {
-    stop();
+  for (const { key, value } of properties) {
+    if (
+      key.value === "type" &&
+      (value.type !== "Literal" || !Schema.is(formatType)(value.value))
+    ) {
+      stop();
+    }
   }
 };
 
-const isDelimited = (value: unknown): value is { type: string } =>
-  Predicate.isObject(value) &&
-  "type" in value &&
-  ["csv", "tsv", "dsv"].includes(String(value["type"]));
+/** Inspect each compiled scope before Vega turns format objects into operator references. */
+export const checkScope = (scope: Scope, raw: boolean) => {
+  for (const dataset of scope.data ?? []) {
+    if ("format" in dataset) {
+      checkFormat(dataset.format);
+    }
+  }
 
-const checkOperator = (
-  op: Runtime["operators"][number],
-  operators: Runtime["operators"]
-) => {
-  const params: RuntimeParams = op.params ?? {};
+  for (const axis of scope.axes ?? []) {
+    const count = axis.tickCount;
 
+    if (
+      Predicate.isObject(count) &&
+      "signal" in count &&
+      (raw ||
+        !Predicate.isString(count.signal) ||
+        !/^ceil\([\w]+\/\d+\)$/u.test(count.signal))
+    ) {
+      stop();
+    }
+  }
+
+  for (const mark of scope.marks ?? []) {
+    if (mark.type === "group") {
+      checkScope(mark, raw);
+    }
+  }
+};
+
+const checkSampling = (params: RuntimeParams) => {
+  for (const count of [params.steps, params.minsteps, params.maxsteps]) {
+    if (count !== undefined && !within(count, 1, MAX_VALUES)) {
+      stop();
+    }
+  }
+};
+
+const configured = (params: RuntimeParams) =>
+  Object.entries(params).some(
+    ([key, value]) => key !== "pulse" && value !== undefined
+  );
+
+const checkExpansion = (type: string, params: RuntimeParams, raw: boolean) => {
   if (
-    UNBOUNDED.has(op.type) ||
-    (params.cross !== undefined && params.cross !== false) ||
-    (op.type === "graticule" &&
-      Object.entries(params).some(
-        ([key, value]) => key !== "pulse" && value !== undefined
-      )) ||
+    UNBOUNDED.has(type) ||
+    (raw && type === "axisticks" && isReference(params.count)) ||
+    (type === "graticule" && configured(params)) ||
     (Predicate.isNumber(params.count) && params.count > MAX_VALUES)
   ) {
     stop();
   }
+};
+
+const checkOperator = (
+  op: Runtime["operators"][number],
+  raw: boolean,
+  flow: Runtime
+) => {
+  const params: RuntimeParams = op.params ?? {};
+
+  checkExpansion(op.type, params, raw);
 
   if (op.type === "sequence") {
     return countSequence(params);
@@ -246,25 +299,24 @@ const checkOperator = (
     checkBins(params);
   }
 
-  if (op.type === "scale") {
-    checkScale(params, operators);
+  if (op.type === "scale" && !within(params.schemeCount ?? 1, 1, MAX_VALUES)) {
+    stop();
   }
 
-  // SAFETY: d3-dsv compiles a row converter from the input header.
+  if (op.type === "kde" || op.type === "density") {
+    checkSampling(params);
+  }
+
   if (
     op.type === "collect" &&
     Predicate.isObject(op.value) &&
-    "$ingest" in op.value
+    "$format" in op.value
   ) {
-    if (isDelimited(op.value.$format)) {
-      stop();
-    }
-
-    return Array.isArray(op.value.$ingest) ? op.value.$ingest.length : 0;
+    checkFormat(op.value.$format);
   }
 
-  if (op.type === "load" && isDelimited(params.format)) {
-    stop();
+  if (op.type === "load") {
+    checkLoad(params, flow);
   }
 
   return 0;
@@ -273,7 +325,7 @@ const checkOperator = (
 /** Rejects expansive operators before View construction. Synchronous transforms, regexes and
  * arbitrary combinations of operators still require OS isolation for hard CPU and memory limits.
  */
-export const checkRuntime = (runtime: Runtime) => {
+export const checkRuntime = (runtime: Runtime, raw: boolean) => {
   let budget = MAX_VALUES;
   const pending = [runtime];
 
@@ -291,11 +343,13 @@ export const checkRuntime = (runtime: Runtime) => {
         pending.push(params.subflow.$subflow);
       }
 
-      budget -= 1 + checkOperator(op, flow.operators);
+      budget -= 1 + checkOperator(op, raw, flow);
 
       if (budget < 0) {
         stop();
       }
     }
   }
+
+  return budget;
 };

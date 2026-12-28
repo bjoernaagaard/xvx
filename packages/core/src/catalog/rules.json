@@ -339,7 +339,7 @@
     "summary": "Blocked external resources prevented complete offline rendering."
   },
   {
-    "applicability": "Figures drawn on `<canvas>`, SVGs embedded as `<img src=\"data:image/svg+xml...\">`, and SVGs with path outlines but no `<text>` elements.",
+    "applicability": "Raster-only outputs in saved Jupyter notebooks, figures drawn on `<canvas>`, SVGs embedded as `<img src=\"data:image/svg+xml...\">`, and SVGs with path outlines but no `<text>` elements.",
     "defaultSeverity": "note",
     "domain": "layout",
     "expectation": "The DOM exposes labels and their bounds. XVX reports `cantTell` when it cannot reliably identify rendered text or measure its geometry.",

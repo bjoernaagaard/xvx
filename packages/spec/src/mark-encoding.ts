@@ -18,6 +18,8 @@ const productionRuleSchema = Schema.Union([
 ]);
 
 export const channelsSchema = Schema.Struct({
+  height: Schema.optional(productionRuleSchema),
+  width: Schema.optional(productionRuleSchema),
   fill: Schema.optional(productionRuleSchema),
   fillOpacity: Schema.optional(productionRuleSchema),
   opacity: Schema.optional(productionRuleSchema),
