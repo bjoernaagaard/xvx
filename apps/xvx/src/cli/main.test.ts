@@ -38,12 +38,25 @@ let usageFail: CliRun;
 let missingFile: CliRun;
 let badJson: CliRun;
 
-const runCli = async (args: readonly string[]) => {
+const runCli = async (
+  args: readonly string[],
+  stdin?: string | Uint8Array,
+  holdOpen = false
+) => {
   const child = Bun.spawn(["bun", cliEntry, ...args], {
     cwd: REPOSITORY,
+    env: { ...process.env, DEBUG: "pw:browser" },
     stderr: "pipe",
+    stdin: "pipe",
+    timeout: 15_000,
     stdout: "pipe",
   });
+
+  if (stdin !== undefined) {
+    await child.stdin.write(stdin);
+  }
+
+  await (holdOpen ? child.stdin.flush() : child.stdin.end());
 
   const [stdout, stderr, exitCode] = await Promise.all([
     new Response(child.stdout).text(),
@@ -54,6 +67,166 @@ const runCli = async (args: readonly string[]) => {
   return { exitCode, stderr, stdout } satisfies CliRun;
 };
 
+const checkJson = async (...files: string[]) =>
+  await runCli(["check", ...files, "--format", "json"]);
+
+const checkStdin = async (
+  format: string,
+  input: string | Uint8Array,
+  ...args: string[]
+) =>
+  await runCli(
+    ["check", "-", "--input-format", format, "--format", "json", ...args],
+    input
+  );
+
+const cleanSvg =
+  '<svg width="200" height="80" role="img" aria-label="Clean SVG"><text x="10" y="30" fill="#111111" font-size="14">Jan</text></svg>';
+
+const barSpec = (scale?: { domain: number[] }) =>
+  JSON.stringify({
+    data: {
+      values: [
+        { a: "A", b: 35 },
+        { a: "B", b: 39.6 },
+      ],
+    },
+    encoding: {
+      x: { field: "a", type: "nominal" },
+      y: { field: "b", scale, type: "quantitative" },
+    },
+    mark: "bar",
+  });
+
+const cleanSpec = barSpec();
+const badSpec = barSpec({ domain: [34, 40] });
+const badSvg = '<svg role="img"></svg>';
+const badHtml = "<!doctype html><html><body><main>Figure</main></body></html>";
+
+const cleanHtml =
+  '<!doctype html><html lang="en"><title>Chart</title><body><main>Figure</main></body></html>';
+
+const unknownFiles = ["chart.png", "chart.txt", "chart.pdf", "chart"];
+
+const runBatches = async () => {
+  const clean = path.join(fixtureDir, "clean.vl.json");
+  const truncated = path.join(fixtureDir, "truncated.vl.json");
+  const plain = path.join(fixtureDir, "plot.JSON");
+  const html = path.join(fixtureDir, "plot.HTM");
+  const svg = path.join(fixtureDir, "plot.SvG");
+  const malformed = path.join(fixtureDir, "malformed.json");
+  const page = path.join(fixtureDir, "plot.html");
+
+  await Promise.all([
+    Bun.write(plain, badSpec),
+    Bun.write(html, badHtml),
+    Bun.write(page, cleanHtml),
+    Bun.write(svg, badSvg),
+  ]);
+
+  const [specs, text, mixedFailure, unsupported, cleanBatch, single] =
+    await Promise.all([
+      checkJson(clean, plain, truncated),
+      runCli(["check", plain, truncated]),
+      checkJson("missing.html", plain, malformed, "bad.csv", truncated),
+      checkJson(...unknownFiles),
+      checkJson(clean, clean),
+      checkJson(plain),
+    ]);
+
+  const rendered = await checkJson(html, page, svg);
+
+  const mixed = await runCli([
+    "check",
+    svg,
+    plain,
+    "bad.pdf",
+    html,
+    "--format",
+    "sarif",
+  ]);
+
+  return {
+    cleanBatch,
+    html,
+    mixed,
+    mixedFailure,
+    plain,
+    rendered,
+    single,
+    specs,
+    svg,
+    text,
+    truncated,
+    unsupported,
+  };
+};
+
+const runStdinChecks = async () => {
+  const usage = await Promise.all([
+    checkJson("not-read.png", "-"),
+    checkJson("-", "-", "--input-format", "svg"),
+    checkJson("not-read.png", "--input-format", "html"),
+    checkJson("not-read.png", "--stdin-filename", "plot.svg"),
+    checkJson("-", "--input-format", "png"),
+    checkJson(),
+  ]);
+
+  const [spec, namedSpec, validSpec, invalid, incomplete, oversized] =
+    await Promise.all([
+      checkStdin("vl.json", badSpec),
+      checkStdin(
+        "vl.json",
+        badSpec,
+        "--stdin-filename",
+        "spec.input",
+        path.join(fixtureDir, "clean.vl.json")
+      ),
+      checkStdin("vl.json", cleanSpec.padEnd(16 * 1024 * 1024)),
+      checkStdin("svg", new Uint8Array([255])),
+      checkStdin("html", new Uint8Array([226, 130])),
+      runCli(
+        ["check", "-", "--input-format", "svg"],
+        new Uint8Array(16 * 1024 * 1024 + 1).fill(97),
+        true
+      ),
+    ]);
+
+  const svg = await checkStdin("svg", badSvg);
+  const html = await checkStdin("html", badHtml);
+
+  const validSvg = await checkStdin(
+    "svg",
+    cleanSvg,
+    "--stdin-filename",
+    "custom.svg"
+  );
+
+  const validHtml = await checkStdin(
+    "html",
+    cleanHtml,
+    "--stdin-filename",
+    "custom.html"
+  );
+
+  return {
+    html,
+    incomplete,
+    invalid,
+    namedSpec,
+    oversized,
+    spec,
+    svg,
+    usage,
+    validHtml,
+    validSpec,
+    validSvg,
+  };
+};
+
+let batches: Awaited<ReturnType<typeof runBatches>>;
+let streams: Awaited<ReturnType<typeof runStdinChecks>>;
+
 beforeAll(async () => {
   cliEntry = (await Bun.file(BUNDLED_ENTRY).exists())
     ? BUNDLED_ENTRY
@@ -61,43 +234,10 @@ beforeAll(async () => {
   fixtureDir = await mkdtemp(path.join(tmpdir(), "xvx-cli-"));
 
   await Promise.all([
-    Bun.write(
-      path.join(fixtureDir, "clean.vl.json"),
-      JSON.stringify({
-        data: {
-          values: [
-            { a: "A", b: 10 },
-            { a: "B", b: 20 },
-          ],
-        },
-        encoding: {
-          x: { field: "a", type: "nominal" },
-          y: { field: "b", type: "quantitative" },
-        },
-        mark: "bar",
-      })
-    ),
-    Bun.write(
-      path.join(fixtureDir, "truncated.vl.json"),
-      JSON.stringify({
-        data: {
-          values: [
-            { a: "A", b: 35 },
-            { a: "B", b: 39.6 },
-          ],
-        },
-        encoding: {
-          x: { field: "a", type: "nominal" },
-          y: { field: "b", scale: { domain: [34, 40] }, type: "quantitative" },
-        },
-        mark: "bar",
-      })
-    ),
+    Bun.write(path.join(fixtureDir, "clean.vl.json"), cleanSpec),
+    Bun.write(path.join(fixtureDir, "truncated.vl.json"), badSpec),
     Bun.write(path.join(fixtureDir, "malformed.json"), "{ invalid json"),
-    Bun.write(
-      path.join(fixtureDir, "clean.svg"),
-      '<svg width="200" height="80" role="img" aria-label="Clean SVG"><text x="10" y="30" fill="#111111" font-size="14">Jan</text></svg>'
-    ),
+    Bun.write(path.join(fixtureDir, "clean.svg"), cleanSvg),
   ]);
 
   [rulesRes, specRes, svgRes, lintFail, usageFail, missingFile, badJson] =
@@ -115,6 +255,7 @@ beforeAll(async () => {
       runCli(["check", path.join(fixtureDir, "does-not-exist.json")]),
       runCli(["check", path.join(fixtureDir, "malformed.json")]),
     ]);
+  [batches, streams] = await Promise.all([runBatches(), runStdinChecks()]);
 }, 30_000);
 
 afterAll(async () => {
@@ -154,6 +295,171 @@ describe("xvx CLI", () => {
     expect(usageFail.stdout).toBe("");
     expect(usageFail.stderr.length).toBeGreaterThan(0);
     expect(missingFile.exitCode).toBe(3);
+    expect(missingFile.stdout).toBe("");
     expect(badJson.exitCode).toBe(3);
+    expect(badJson.stdout).toBe("");
+  });
+});
+
+const diagnosticUris = (run: CliRun) => {
+  const diagnostics = Result.getOrThrow(
+    decodeLenientResult("cli.batch", diagnosticsListSchema)(run.stdout)
+  );
+
+  return [...new Set(diagnostics.map((item) => item.location.uri))];
+};
+
+const sarifSchema = Schema.fromJsonString(
+  Schema.Struct({
+    runs: Schema.Array(
+      Schema.Struct({
+        results: Schema.Array(
+          Schema.Struct({
+            locations: Schema.Array(
+              Schema.Struct({
+                physicalLocation: Schema.Struct({
+                  artifactLocation: Schema.Struct({ uri: Schema.String }),
+                }),
+              })
+            ),
+          })
+        ),
+      })
+    ),
+    version: Schema.String,
+  })
+);
+
+describe("xvx check batches", () => {
+  test("keeps single and batched spec JSON flat and in order without Chrome", () => {
+    const { cleanBatch, plain, single, specs, truncated } = batches;
+    expect(single.exitCode).toBe(1);
+    expect(diagnosticUris(single)).toEqual([plain]);
+    expect(specs.exitCode).toBe(1);
+    expect(diagnosticUris(specs)).toEqual([plain, truncated]);
+    expect(specs.stderr).not.toContain("<launching>");
+    expect(cleanBatch.exitCode).toBe(0);
+    expect(diagnosticUris(cleanBatch)).toEqual([]);
+    expect(cleanBatch.stderr).not.toContain("<launching>");
+  });
+
+  test("attributes text diagnostics to their files", () => {
+    expect(batches.text.exitCode).toBe(1);
+    expect(batches.text.stdout).toContain(batches.plain);
+    expect(batches.text.stdout).toContain(batches.truncated);
+  });
+
+  test("shares one scoped Chrome session for HTML and SVG even in a mixed batch with an error", () => {
+    const { html, mixed, rendered, svg } = batches;
+    expect(rendered.exitCode).toBe(1);
+    expect(diagnosticUris(rendered)).toEqual([html, svg]);
+
+    for (const run of [rendered, mixed]) {
+      expect(run.stderr.match(/<launching>/gu)).toHaveLength(1);
+      expect(run.stderr).toContain("<gracefully close end>");
+    }
+  });
+
+  test("emits one SARIF log preserving all successful inputs across a failure", () => {
+    const { html, mixed, plain, svg } = batches;
+    expect(mixed.exitCode).toBe(3);
+    expect(mixed.stderr).toContain("bad.pdf");
+
+    const log = Result.getOrThrow(
+      decodeLenientResult("cli.batch.sarif", sarifSchema)(mixed.stdout)
+    );
+
+    expect(log.version).toBe("2.1.0");
+    expect(log.runs).toHaveLength(1);
+
+    const uris = log.runs.flatMap((run) =>
+      run.results.flatMap((result) =>
+        result.locations.map((location) =>
+          decodeURIComponent(location.physicalLocation.artifactLocation.uri)
+        )
+      )
+    );
+
+    expect([...new Set(uris)]).toEqual([svg, plain, html]);
+  });
+
+  test("reports each input error, keeps later failures and gives exit 3 precedence over 1", () => {
+    const { mixedFailure, plain, truncated } = batches;
+    expect(mixedFailure.exitCode).toBe(3);
+    expect(mixedFailure.stderr).toContain("missing.html: Could not read");
+    expect(mixedFailure.stderr).toContain(
+      "bad.csv: Unsupported file extension"
+    );
+    expect(mixedFailure.stderr).toContain("malformed.json");
+    expect(mixedFailure.stderr).not.toContain("<launching>");
+    expect(diagnosticUris(mixedFailure)).toEqual([plain, truncated]);
+  });
+
+  test("rejects unknown extensions before reading files or launching Chrome", () => {
+    expect(batches.unsupported.exitCode).toBe(3);
+    expect(diagnosticUris(batches.unsupported)).toEqual([]);
+
+    for (const file of unknownFiles) {
+      expect(batches.unsupported.stderr).toContain(
+        `${file}: Unsupported file extension`
+      );
+    }
+
+    expect(batches.unsupported.stderr).not.toContain("<launching>");
+  });
+});
+
+describe("xvx check standard input", () => {
+  test("accepts exactly 16 MiB of JSON and clean rendered inputs", () => {
+    for (const run of [
+      streams.validSpec,
+      streams.validSvg,
+      streams.validHtml,
+    ]) {
+      expect(run.exitCode).toBe(0);
+      expect(diagnosticUris(run)).toEqual([]);
+    }
+  });
+
+  test("reports default and explicit stdin URIs and skips Chrome for specifications", () => {
+    const cases: [CliRun, string][] = [
+      [streams.spec, "stdin.vl.json"],
+      [streams.html, "stdin.html"],
+      [streams.svg, "stdin.svg"],
+      [streams.namedSpec, "spec.input"],
+    ];
+
+    for (const [run, uri] of cases) {
+      expect(run.exitCode).toBe(1);
+      expect(diagnosticUris(run)).toEqual([uri]);
+    }
+
+    expect(streams.spec.stderr).not.toContain("<launching>");
+    expect(streams.namedSpec.stderr).not.toContain("<launching>");
+  });
+
+  test("validates all stdin options before processing any inputs", () => {
+    for (const run of streams.usage) {
+      expect(run.exitCode).toBe(2);
+      expect(run.stdout).toBe("");
+      expect(run.stderr.length).toBeGreaterThan(0);
+      expect(run.stderr).not.toContain("Unsupported file extension");
+    }
+  });
+
+  test("rejects the first byte over 16 MiB without waiting for EOF", () => {
+    expect(streams.oversized.exitCode).toBe(3);
+    expect(streams.oversized.stderr).toContain("16 MiB");
+    expect(streams.oversized.stderr).not.toContain("<launching>");
+    expect(streams.oversized.stdout).toBe("");
+  });
+
+  test("rejects invalid and truncated UTF-8 before rendering", () => {
+    for (const run of [streams.invalid, streams.incomplete]) {
+      expect(run.exitCode).toBe(3);
+      expect(run.stderr).toContain("not valid UTF-8");
+      expect(run.stderr).not.toContain("<launching>");
+      expect(run.stdout).toBe("");
+    }
   });
 });

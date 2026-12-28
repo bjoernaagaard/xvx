@@ -3,87 +3,113 @@ import {
   RULE_CATALOG,
   ruleProfileSchema,
 } from "@xvx/core";
-import { Data, Effect, Runtime } from "effect";
+import { Console, Effect, Layer } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
-import { FileSystem } from "effect/FileSystem";
 
 import { version } from "../../package.json" with { type: "json" };
+import { BatchFailedError } from "./batch-failed-error.ts";
+import { InputError, resolveInput, validateStdin } from "./input.ts";
 import { LintFailedError } from "./lint-failed-error.ts";
 import { printDiagnostics, printRules } from "./output.ts";
-
-class InputReadError extends Data.TaggedError("InputReadError")<{
-  readonly cause: unknown;
-  readonly path: string;
-}> {
-  override readonly [Runtime.errorExitCode] = 3;
-
-  override get message() {
-    return `Could not read figure input: ${this.path}`;
-  }
-}
 
 const wrapSvgAsHtml = (svg: string) =>
   `<!doctype html><html lang="en"><head><title>SVG Figure</title></head><body style="background:#ffffff;margin:0"><main>${svg}</main></body></html>`;
 
 const checkSpec = (content: string, uri: string) =>
   Effect.gen(function* runSpec() {
-    const { lintVegaLiteSpec } = yield* Effect.promise(
-      async () => await import("@xvx/spec")
-    );
+    const { lintVegaLiteSpec } = yield* Effect.tryPromise({
+      catch: (cause) =>
+        new InputError({ cause, message: "Could not load the spec engine." }),
+      try: async () => await import("@xvx/spec"),
+    });
 
     return yield* lintVegaLiteSpec(content, uri);
   });
 
-const checkRendered = (html: string, uri: string) =>
-  Effect.gen(function* runRendered() {
-    const { ChromeBrowser, lintRenderedHtml } = yield* Effect.promise(
-      async () => await import("@xvx/render")
-    );
-
-    return yield* Effect.scoped(
-      lintRenderedHtml(html, uri).pipe(Effect.provide(ChromeBrowser.layer))
-    );
+const acquireRenderer = Effect.gen(function* acquireRenderer() {
+  const { ChromeBrowser, lintRenderedHtml } = yield* Effect.tryPromise({
+    catch: (cause) =>
+      new InputError({ cause, message: "Could not load the render engine." }),
+    try: async () => await import("@xvx/render"),
   });
+
+  const browser = yield* Layer.build(ChromeBrowser.layer);
+
+  return (html: string, uri: string) =>
+    Effect.scoped(lintRenderedHtml(html, uri).pipe(Effect.provide(browser)));
+});
 
 const checkCommand = Command.make(
   "check",
   {
-    file: Argument.String("file").pipe(
+    files: Argument.String("files").pipe(
       Argument.withDescription(
-        "Path to a Vega-Lite JSON spec (.vl.json/.json), HTML, or SVG figure"
-      )
+        "Vega-Lite JSON, HTML or SVG paths, or - for standard input"
+      ),
+      Argument.atLeast(1)
     ),
     format: Flag.Literals("format", ["text", "json", "sarif"]).pipe(
       Flag.withDefault("text"),
       Flag.withDescription("Diagnostic output format")
+    ),
+    inputFormat: Flag.Literals("input-format", ["svg", "html", "vl.json"]).pipe(
+      Flag.withDescription("Required format for standard input (-)"),
+      Flag.optional
+    ),
+    stdinFilename: Flag.String("stdin-filename").pipe(
+      Flag.withDescription("Filename to report for standard input"),
+      Flag.optional
     ),
     profile: Flag.Literals("profile", ruleProfileSchema.literals).pipe(
       Flag.withDefault("default"),
       Flag.withDescription("Rule profile to enforce")
     ),
   },
-  ({ file, format, profile }) =>
+  ({ files, format, inputFormat, profile, stdinFilename }) =>
     Effect.gen(function* runCheck() {
-      const fs = yield* FileSystem;
+      yield* validateStdin(files, inputFormat, stdinFilename);
 
-      const content = yield* fs
-        .readFileString(file)
-        .pipe(
-          Effect.mapError((cause) => new InputReadError({ cause, path: file }))
-        );
+      const renderer = yield* Effect.cached(acquireRenderer);
 
-      const lower = file.toLowerCase();
+      const [results, failures] = yield* Effect.scoped(
+        Effect.partition(files, (file) => {
+          const input = resolveInput(file, inputFormat, stdinFilename);
 
-      const rawDiagnostics = lower.endsWith(".json")
-        ? yield* checkSpec(content, file)
-        : yield* checkRendered(
-            lower.endsWith(".svg") ? wrapSvgAsHtml(content) : content,
-            file
+          return Effect.gen(function* checkInput() {
+            const content = yield* input.content;
+
+            if (input.format === "vl.json") {
+              return yield* checkSpec(content, input.uri);
+            }
+
+            const render = yield* renderer;
+
+            const html =
+              input.format === "svg" ? wrapSvgAsHtml(content) : content;
+
+            return yield* render(html, input.uri);
+          }).pipe(
+            Effect.tapError((error) =>
+              Console.error(`${input.uri}: ${error.message}`)
+            )
           );
+        })
+      );
 
-      const diagnostics = filterDiagnosticsByProfile(rawDiagnostics, profile);
+      const diagnostics = filterDiagnosticsByProfile(results.flat(), profile);
+      const batch = files.length > 1;
 
-      yield* printDiagnostics(diagnostics, format, version);
+      if (
+        diagnostics.length > 0 ||
+        failures.length === 0 ||
+        (batch && format !== "text")
+      ) {
+        yield* printDiagnostics(diagnostics, format, version, batch);
+      }
+
+      if (failures.length > 0) {
+        return yield* new BatchFailedError({ count: failures.length });
+      }
 
       const errorCount = diagnostics.filter(
         (item) => item.outcome === "failed" && item.severity === "error"
@@ -96,7 +122,9 @@ const checkCommand = Command.make(
       return yield* Effect.void;
     })
 ).pipe(
-  Command.withDescription("Lint a figure specification or rendered HTML/SVG")
+  Command.withDescription(
+    "Lint Vega-Lite specifications and rendered HTML/SVG figures"
+  )
 );
 
 const rulesCommand = Command.make(
