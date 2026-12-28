@@ -1,9 +1,11 @@
 import { decodeLenient } from "@xvx/core";
 import { Effect, pipe, Predicate, Schema } from "effect";
-import { loader, logger, None, parse, View } from "vega";
+import { loader, logger, None, parse } from "vega";
+import type { Spec, View } from "vega";
 import { compile } from "vega-lite";
 import type { TopLevelSpec } from "vega-lite";
 
+import { scaleOrigin } from "./bar-channels.ts";
 import { collectCompiledTargets } from "./compiled-marks.ts";
 import type { CompiledTargets } from "./compiled-marks.ts";
 import {
@@ -11,6 +13,12 @@ import {
   dataSetSchema,
   extendDatasetLineage,
 } from "./dataset-lineage.ts";
+import {
+  boundedInterpreter,
+  checkRuntime,
+  checkScope,
+} from "./evaluation-limits.ts";
+import { createOfflineView } from "./offline-view.ts";
 import { SpecLintError } from "./spec-error.ts";
 
 const isTopLevelSpec = (value: unknown): value is TopLevelSpec =>
@@ -35,6 +43,8 @@ export interface RealizedPieMark {
 }
 
 export interface EvaluatedVegaSpec {
+  readonly blockedExternal: boolean;
+  readonly hasUnresolvedProjection: boolean;
   readonly hasMercatorChoropleth: boolean;
   readonly hasQuantitativeChoropleth: boolean;
   readonly hasUnresolvedBarMark: boolean;
@@ -102,168 +112,230 @@ const failExternal = (kind: string): never => {
   throw new Error(`Offline spec evaluation blocks ${kind} loading.`);
 };
 
-const createOfflineLoader = () => {
+const createOfflineLoader = (onBlocked: () => void) => {
   const instance = loader();
 
-  instance.file = async () =>
-    await Promise.try(() => failExternal("local file"));
-  instance.http = async () =>
-    await Promise.try(() => failExternal("remote HTTP"));
-  instance.load = async () =>
-    await Promise.try(() => failExternal("external URL"));
+  const block = (kind: string) => {
+    onBlocked();
+
+    return failExternal(kind);
+  };
+
+  instance.file = async () => await Promise.try(() => block("local file"));
+  instance.http = async () => await Promise.try(() => block("remote HTTP"));
+  instance.load = async () => await Promise.try(() => block("external URL"));
 
   return instance;
 };
 
-const createCapturingLogger = (errors: string[]) => {
-  const base = logger(None);
+const evaluationError = (cause: unknown) => {
+  if (cause instanceof SpecLintError) {
+    return cause;
+  }
 
-  base.error = (...args: readonly unknown[]) => {
-    errors.push(args.map(String).join(" "));
+  if (cause instanceof TypeError && cause.message.includes("getContext")) {
+    return new SpecLintError({ cause: "Canvas unavailable", stage: "canvas" });
+  }
 
-    return base;
-  };
-
-  return base;
+  return new SpecLintError({
+    cause: "Vega evaluation failed",
+    stage: "evaluate",
+  });
 };
 
-const compileAndRun = (specObject: TopLevelSpec) =>
-  Effect.gen(function* runVega() {
-    const compiled = yield* Effect.try({
-      catch: (cause) => new SpecLintError({ cause, stage: "compile" }),
-      try: () => compile(specObject).spec,
-    });
+/** Runs a validated raw or compiled Vega spec with offline loading and interpreted expressions. */
+export const runVega = (compiled: Spec, raw: boolean) =>
+  Effect.scoped(
+    Effect.gen(function* evaluate() {
+      let blockedExternal = false;
 
-    const runtimeErrors: string[] = [];
-    const offlineLoader = createOfflineLoader();
-    const vegaLogger = createCapturingLogger(runtimeErrors);
-
-    const view = yield* Effect.acquireRelease(
-      Effect.tryPromise({
-        catch: (cause) => new SpecLintError({ cause, stage: "evaluate" }),
-        try: async () => {
-          const runtime = parse(compiled);
-
-          const instance = new View(runtime, {
-            loader: offlineLoader,
-            logger: vegaLogger,
-            renderer: "none",
-          });
-
-          await instance.runAsync();
-
-          return instance;
-        },
-      }),
-      (instance) =>
-        Effect.sync(() => {
-          instance.finalize();
-        })
-    );
-
-    if (runtimeErrors.length > 0) {
-      return yield* new SpecLintError({
-        cause: runtimeErrors.join("; "),
-        stage: "evaluate",
+      const offlineLoader = createOfflineLoader(() => {
+        blockedExternal = true;
       });
-    }
 
-    const rootScales = new Map<string, string>();
+      const vegaLogger = logger(None);
+      let error: SpecLintError | undefined;
+      vegaLogger.error = (cause: unknown) => {
+        error =
+          cause instanceof Error &&
+          cause.message.startsWith("Unrecognized scheme name:")
+            ? new SpecLintError({
+                cause: "Unsupported color scheme",
+                stage: "scheme",
+              })
+            : evaluationError(cause);
 
-    for (const scale of compiled.scales ?? []) {
-      rootScales.set(scale.name, scale.type ?? "linear");
-    }
+        return vegaLogger;
+      };
 
-    const rootProjections = new Map<string, string>();
+      const view = yield* Effect.acquireRelease(
+        Effect.try({
+          catch: evaluationError,
+          try: () => {
+            checkScope(compiled);
+            const runtime = parse(compiled, {}, { ast: true });
+            const rowBudget = checkRuntime(runtime);
 
-    for (const proj of compiled.projections ?? []) {
-      if (Predicate.isString(proj.type)) {
-        rootProjections.set(proj.name, proj.type);
+            return createOfflineView(
+              runtime,
+              {
+                expr: boundedInterpreter(),
+                loader: offlineLoader,
+                logger: vegaLogger,
+                renderer: "none",
+              },
+              rowBudget
+            );
+          },
+        }),
+        (instance) =>
+          Effect.sync(() => {
+            instance.finalize();
+          })
+      );
+
+      yield* Effect.tryPromise({
+        catch: evaluationError,
+        try: async () => await view.runAsync(),
+      });
+
+      if (error) {
+        return yield* error;
       }
-    }
 
-    const parsedRootData = (compiled.data ?? []).filter((entry) =>
-      Schema.is(dataSetSchema)(entry)
-    );
+      const rootScales = new Map<string, string>();
 
-    const rootLineage = extendDatasetLineage(parsedRootData);
-    const rootScaleDatasets = collectScaleDatasets(compiled.scales);
-
-    const targets: CompiledTargets = {
-      arcMarks: [],
-      bars: [],
-      hasMercatorChoropleth: false,
-      hasQuantitativeChoropleth: false,
-      hasUnresolvedBarMark: false,
-      verticalTimeSeriesMarks: [],
-    };
-
-    collectCompiledTargets(
-      compiled.marks ?? [],
-      {
-        lineage: rootLineage,
-        projections: rootProjections,
-        scaleDatasets: rootScaleDatasets,
-        scales: rootScales,
-      },
-      targets
-    );
-
-    const barByScale = new Map<
-      string,
-      {
-        readonly axis: "x" | "y";
-        readonly blocked: boolean;
-        readonly scaleName: string;
+      for (const scale of compiled.scales ?? []) {
+        rootScales.set(scale.name, scale.type ?? "linear");
       }
-    >();
 
-    for (const bar of targets.bars) {
-      const key = `${bar.axis}:${bar.scaleName}`;
-      const existing = barByScale.get(key);
+      const rootProjections = new Map<string, string | null>();
 
-      if (existing === undefined || (existing.blocked && !bar.blocked)) {
-        barByScale.set(key, bar);
+      const configured = compiled.config?.projection?.type ?? "mercator";
+
+      const defaultProjection = Predicate.isString(configured)
+        ? configured
+        : null;
+
+      for (const proj of compiled.projections ?? []) {
+        const type = proj.type ?? defaultProjection;
+
+        rootProjections.set(
+          proj.name,
+          Predicate.isString(type) ? type.toLowerCase() : null
+        );
       }
-    }
 
-    const uniqueBars = [...barByScale.values()];
+      const parsedRootData = (compiled.data ?? []).filter((entry) =>
+        Schema.is(dataSetSchema)(entry)
+      );
 
-    const magnitudeBars = yield* pipe(
-      uniqueBars,
-      Effect.forEach((target) =>
-        Effect.gen(function* resolveBar() {
-          const domain = target.blocked
-            ? null
-            : yield* readScaleDomainFromView(view, target.scaleName);
+      const rootLineage = extendDatasetLineage(parsedRootData);
+      const rootScaleDatasets = collectScaleDatasets(compiled.scales);
 
-          return {
-            axis: target.axis,
-            blocked: target.blocked,
-            domain,
-            scaleName: target.scaleName,
-          } satisfies MagnitudeBarCheck;
-        })
-      )
-    );
+      const targets: CompiledTargets = {
+        arcMarks: [],
+        bars: [],
+        hasMercatorChoropleth: false,
+        hasUnresolvedProjection: false,
+        hasQuantitativeChoropleth: false,
+        hasUnresolvedBarMark: false,
+        verticalTimeSeriesMarks: [],
+      };
 
-    const pieMarks = targets.arcMarks.map(
-      (arc) =>
-        ({
-          blocked: arc.blocked,
-          sliceCount: arc.blocked ? null : readDataRowCount(view, arc.dataName),
-        }) satisfies RealizedPieMark
-    );
+      collectCompiledTargets(
+        compiled.marks ?? [],
+        {
+          raw,
+          lineage: rootLineage,
+          localData: new Set(),
+          localScales: new Set(),
+          defaultProjection,
+          projections: rootProjections,
+          origins: new Map(
+            (compiled.scales ?? []).map((scale) => [
+              scale.name,
+              scaleOrigin(scale),
+            ])
+          ),
+          scaleDatasets: rootScaleDatasets,
+          scales: rootScales,
+        },
+        targets
+      );
 
-    return {
-      hasMercatorChoropleth: targets.hasMercatorChoropleth,
-      hasQuantitativeChoropleth: targets.hasQuantitativeChoropleth,
-      hasUnresolvedBarMark: targets.hasUnresolvedBarMark,
-      magnitudeBars,
-      pieMarks,
-      verticalTimeSeriesMarks: targets.verticalTimeSeriesMarks,
-    } satisfies EvaluatedVegaSpec;
+      const barByScale = new Map<string, CompiledTargets["bars"][number]>();
+
+      for (const bar of targets.bars) {
+        const key = `${bar.axis}:${bar.local}:${bar.scaleName}`;
+        const existing = barByScale.get(key);
+
+        if (existing === undefined || (existing.blocked && !bar.blocked)) {
+          barByScale.set(key, bar);
+        }
+      }
+
+      const uniqueBars = [...barByScale.values()];
+
+      const magnitudeBars = yield* pipe(
+        uniqueBars,
+        Effect.forEach((target) =>
+          Effect.gen(function* resolveBar() {
+            const domain =
+              target.blocked || target.local
+                ? null
+                : yield* readScaleDomainFromView(view, target.scaleName);
+
+            return {
+              axis: target.axis,
+              blocked: target.blocked,
+              domain,
+              scaleName: target.scaleName,
+            } satisfies MagnitudeBarCheck;
+          })
+        )
+      );
+
+      const pieMarks = targets.arcMarks.map(
+        (arc) =>
+          ({
+            blocked: arc.blocked,
+            sliceCount:
+              arc.blocked || arc.local
+                ? null
+                : readDataRowCount(view, arc.dataName),
+          }) satisfies RealizedPieMark
+      );
+
+      return {
+        blockedExternal,
+        hasUnresolvedProjection: targets.hasUnresolvedProjection,
+        hasMercatorChoropleth: targets.hasMercatorChoropleth,
+        hasQuantitativeChoropleth: targets.hasQuantitativeChoropleth,
+        hasUnresolvedBarMark: targets.hasUnresolvedBarMark,
+        magnitudeBars,
+        pieMarks,
+        verticalTimeSeriesMarks: targets.verticalTimeSeriesMarks,
+      } satisfies EvaluatedVegaSpec;
+    })
+  );
+
+const compilerError = (cause: unknown) => {
+  const category =
+    cause instanceof Error
+      ? [
+          "Invalid field predicate",
+          "Invalid month",
+          "Unexpected end of input",
+          "Invalid specification",
+        ].find((prefix) => cause.message.startsWith(prefix))
+      : undefined;
+
+  return new SpecLintError({
+    cause: category ?? "Invalid Vega-Lite input",
+    stage: "compile",
   });
+};
 
 /** Compiles and evaluates a Vega-Lite JSON specification offline to inspect realized marks and scales. */
 export const evaluateVegaSpec = (source: string) =>
@@ -273,5 +345,10 @@ export const evaluateVegaSpec = (source: string) =>
       topLevelSpecFromJson
     )(source);
 
-    return yield* Effect.scoped(compileAndRun(topLevelSpec));
+    const compiled = yield* Effect.try({
+      catch: compilerError,
+      try: () => compile(topLevelSpec, { logger: logger(None) }).spec,
+    });
+
+    return yield* runVega(compiled, false);
   });

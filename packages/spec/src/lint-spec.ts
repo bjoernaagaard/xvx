@@ -1,26 +1,37 @@
 import { Document, Spectral } from "@stoplight/spectral-core";
-import type { IRuleResult } from "@stoplight/spectral-core";
+import type { IRuleResult, RulesetDefinition } from "@stoplight/spectral-core";
 import { Json } from "@stoplight/spectral-parsers";
 import { Resolver } from "@stoplight/spectral-ref-resolver";
 import { formatRuleCitations, getRuleMetadata } from "@xvx/core";
 import type { Diagnostic, DiagnosticSeverity } from "@xvx/core";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
-import { XVX_SPECTRAL_RULESET } from "./ruleset.ts";
+import { isGroupPath } from "./raw-rules.ts";
+import {
+  VEGA_RULESET,
+  VEGA_VALIDATION,
+  XVX_SPECTRAL_RULESET,
+} from "./ruleset.ts";
 import { SpecLintError } from "./spec-error.ts";
-import { evaluateVegaSpec } from "./vega-eval.ts";
+import { prepareVegaSource } from "./spec-source.ts";
+import { evaluateVegaSpec, runVega } from "./vega-eval.ts";
 import type { EvaluatedVegaSpec } from "./vega-eval.ts";
 
 const MAX_PIE_SLICES = 5;
 
 const OFFLINE_RESOLVER = new Resolver({ resolvers: {} });
 
-const runSpectral = (source: string, uri: string) =>
+const runSpectral = (source: string, uri: string, ruleset: RulesetDefinition) =>
   Effect.tryPromise({
-    catch: (cause) => new SpecLintError({ cause, stage: "spectral" }),
+    catch: () =>
+      new SpecLintError({
+        cause: "Unable to inspect specification",
+        stage: "spectral",
+      }),
     try: async () => {
       const spectral = new Spectral({ resolver: OFFLINE_RESOLVER });
-      spectral.setRuleset(XVX_SPECTRAL_RULESET);
+      spectral.setRuleset(ruleset);
+
       const doc = new Document(source, Json, uri);
 
       return await spectral.run(doc);
@@ -39,8 +50,31 @@ const mapSpectralSeverity = (severity: number) => {
   return "note" satisfies DiagnosticSeverity;
 };
 
+const incomplete = (uri: string, message: string) => {
+  const ruleId = "spec/incomplete-evaluation";
+  const meta = getRuleMetadata(ruleId);
+
+  const notice: Diagnostic = {
+    citation: formatRuleCitations(ruleId),
+    fix: meta?.remediation ?? "Check the chart manually.",
+    location: { uri },
+    message,
+    outcome: "cantTell",
+    ruleId,
+    severity: "note",
+    why: meta?.expectation ?? "Could not evaluate the chart offline.",
+  };
+
+  return notice;
+};
+
 const mapSpectralResult = (result: IRuleResult, uri: string) => {
   const ruleId = String(result.code);
+
+  if (result.message === "Palette exceeds the offline comparison limit.") {
+    return incomplete(uri, result.message);
+  }
+
   const meta = getRuleMetadata(ruleId);
 
   return {
@@ -195,6 +229,22 @@ const checkCompiledMaps = (evaluated: EvaluatedVegaSpec, uri: string) => {
     });
   }
 
+  if (evaluated.hasUnresolvedProjection) {
+    const ruleId = "map/no-mercator-choropleth";
+    const meta = getRuleMetadata(ruleId);
+    diagnostics.push({
+      ruleId,
+      severity: "note",
+      outcome: "cantTell",
+      location: { uri, path: "projections" },
+      citation: formatRuleCitations(ruleId),
+      message:
+        "The choropleth projection is signal-driven and cannot be verified statically.",
+      fix: meta?.remediation ?? "Check the projection manually.",
+      why: meta?.expectation ?? "Projection affects area comparisons.",
+    });
+  }
+
   if (evaluated.hasQuantitativeChoropleth) {
     const ruleId = "map/choropleth-normalized";
     const meta = getRuleMetadata(ruleId);
@@ -206,7 +256,7 @@ const checkCompiledMaps = (evaluated: EvaluatedVegaSpec, uri: string) => {
         "Confirm the color field is normalized (rate, ratio, or density) rather than raw counts, or switch to proportional symbols.",
       location: { path: "encoding.color.field", uri },
       message:
-        "Choropleth color field normalization cannot be verified from the Vega-Lite specification alone.",
+        "Choropleth color field normalization cannot be verified from the specification alone.",
       outcome: "cantTell",
       ruleId,
       severity: meta?.defaultSeverity ?? "note",
@@ -242,25 +292,171 @@ const checkCompiledTimeSeries = (evaluated: EvaluatedVegaSpec, uri: string) => {
   );
 };
 
+const findings = (evaluated: EvaluatedVegaSpec, uri: string, raw: boolean) => {
+  const diagnostics = [
+    ...checkBarZeroBaseline(evaluated, uri),
+    ...checkPieCardinality(evaluated, uri),
+    ...checkCompiledMaps(evaluated, uri),
+    ...checkCompiledTimeSeries(evaluated, uri),
+  ];
+
+  if (
+    evaluated.blockedExternal &&
+    !evaluated.magnitudeBars.some((bar) => bar.blocked) &&
+    !evaluated.pieMarks.some((pie) => pie.blocked)
+  ) {
+    diagnostics.push(
+      incomplete(uri, "Offline evaluation blocked an external data URL.")
+    );
+  }
+
+  if (!raw) {
+    return diagnostics;
+  }
+
+  return diagnostics.map((entry) => {
+    if (entry.ruleId === "chart/bar-zero-baseline") {
+      return { ...entry, location: { path: "scales", uri } };
+    }
+
+    if (entry.ruleId === "map/no-mercator-choropleth") {
+      return { ...entry, location: { path: "projections", uri } };
+    }
+
+    if (entry.location.path?.startsWith("encoding.") === true) {
+      return { ...entry, location: { path: "marks", uri } };
+    }
+
+    return entry;
+  });
+};
+
+const LIMIT_MESSAGE =
+  "The specification exceeds the limits of offline evaluation.";
+
+const LEGACY_MESSAGE =
+  "The bundled Vega 6 schema or runtime could not verify this Vega 5 specification.";
+
+const evaluationNotice = (
+  error: SpecLintError,
+  uri: string,
+  legacy: boolean
+) => {
+  if (error.stage === "limits") {
+    return incomplete(uri, LIMIT_MESSAGE);
+  }
+
+  if (error.stage === "canvas") {
+    return incomplete(
+      uri,
+      "This transform requires a canvas unavailable during offline evaluation."
+    );
+  }
+
+  if (error.stage === "scheme") {
+    return incomplete(
+      uri,
+      "The named color scheme is unavailable in the bundled Vega runtime."
+    );
+  }
+
+  return legacy ? incomplete(uri, LEGACY_MESSAGE) : null;
+};
+
 /** Lints a Vega-Lite JSON specification offline using Spectral rules and native Vega evaluation. */
 export const lintVegaLiteSpec = (source: string, uri: string) =>
   Effect.gen(function* lintSpec() {
-    const [spectralResults, evaluated] = yield* Effect.all([
-      runSpectral(source, uri),
-      evaluateVegaSpec(source),
-    ]);
+    const results = yield* runSpectral(source, uri, XVX_SPECTRAL_RULESET);
 
-    const spectralDiagnostics = spectralResults.map((result) =>
+    const diagnostics: Diagnostic[] = results.map((result) =>
       mapSpectralResult(result, uri)
     );
 
-    const diagnostics: readonly Diagnostic[] = [
-      ...spectralDiagnostics,
-      ...checkBarZeroBaseline(evaluated, uri),
-      ...checkPieCardinality(evaluated, uri),
-      ...checkCompiledMaps(evaluated, uri),
-      ...checkCompiledTimeSeries(evaluated, uri),
+    const evaluated = yield* Effect.result(evaluateVegaSpec(source));
+
+    if (Result.isFailure(evaluated)) {
+      const error = evaluated.failure;
+
+      const notice =
+        error instanceof SpecLintError
+          ? evaluationNotice(error, uri, false)
+          : null;
+
+      if (notice) {
+        return [...diagnostics, notice];
+      }
+
+      return yield* error;
+    }
+
+    const all: readonly Diagnostic[] = [
+      ...diagnostics,
+      ...findings(evaluated.success, uri, false),
     ];
 
-    return diagnostics;
+    return all;
+  });
+
+/** Validates raw Vega 5/6 JSON against the bundled Vega 6 schema, then evaluates offline.
+ * Incompatible v5 constructs and blocked data produce advisory cantTell results.
+ * Guarded transforms and interpreted expressions still run synchronously. Apply external
+ * CPU and memory limits when evaluating hostile input.
+ */
+export const lintVegaSpec = (source: string, uri: string) =>
+  Effect.gen(function* lintRaw() {
+    const { spec, validationSource, legacy } = yield* prepareVegaSource(source);
+
+    const validation = yield* runSpectral(
+      validationSource,
+      uri,
+      VEGA_VALIDATION
+    );
+
+    if (validation.length > 0) {
+      if (legacy) {
+        return [incomplete(uri, LEGACY_MESSAGE)];
+      }
+
+      return yield* new SpecLintError({
+        cause: "Invalid Vega specification",
+        stage: "spectral",
+      });
+    }
+
+    const results = yield* runSpectral(source, uri, VEGA_RULESET);
+
+    const diagnostics = results
+      .filter(
+        (result) =>
+          result.code !== "color/no-rainbow-palette" ||
+          isGroupPath(
+            result.path.slice(
+              0,
+              Math.max(
+                result.path.lastIndexOf("scales"),
+                result.path.lastIndexOf("config")
+              )
+            )
+          )
+      )
+      .map((result) => mapSpectralResult(result, uri));
+
+    const evaluated = yield* Effect.result(runVega(spec, true));
+
+    if (Result.isFailure(evaluated)) {
+      const notice = evaluationNotice(evaluated.failure, uri, legacy);
+
+      if (notice) {
+        return [...diagnostics, notice];
+      }
+
+      return yield* evaluated.failure;
+    }
+
+    const all: readonly Diagnostic[] = [
+      ...diagnostics,
+      ...findings(evaluated.success, uri, true),
+    ];
+
+    return all;
   });

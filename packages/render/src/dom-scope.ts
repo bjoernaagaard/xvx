@@ -1,3 +1,5 @@
+import type axe from "axe-core";
+
 /** Page-side view of the audited DOM that treats open shadow roots as part of the document. */
 export interface AuditScope {
   /** Returns the element followed by its rendered ancestors, crossing slots and shadow hosts. */
@@ -21,6 +23,7 @@ export interface TextLookup {
 declare global {
   interface Window {
     readonly axe?: {
+      readonly run?: typeof axe.run;
       readonly setup?: (node?: Document | Element) => void;
       readonly teardown?: () => void;
       readonly utils?: {
@@ -34,6 +37,7 @@ declare global {
 export const createAuditScope = (roots: readonly Element[]) => {
   const trees: (Document | ShadowRoot)[] = [document];
   const hosts = new Map<Node, Element>();
+  const getSelector = window.axe?.utils?.getSelector;
 
   // Gap: querySelectorAll stops at shadow boundaries and no platform API pierces them, so visit each open shadowRoot; the array grows while it is iterated to reach nested roots.
   for (const tree of trees) {
@@ -81,10 +85,7 @@ export const createAuditScope = (roots: readonly Element[]) => {
     queryAll,
     roots,
     selectorOf: (element) =>
-      [
-        window.axe?.utils?.getSelector?.(element) ??
-          element.tagName.toLowerCase(),
-      ]
+      [getSelector?.(element) ?? element.tagName.toLowerCase()]
         .flat()
         .join(" >>> "),
     svgTexts: queryAll("svg text"),

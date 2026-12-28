@@ -10,6 +10,8 @@ const scaleDomainSchema = Schema.Struct({
 });
 
 export const scaleTypeSchema = Schema.Struct({
+  range: Schema.optional(Schema.Unknown),
+  reverse: Schema.optional(Schema.Unknown),
   domain: Schema.optional(Schema.Union([scaleDomainSchema, Schema.Unknown])),
   name: Schema.String,
   type: Schema.optional(Schema.String),
@@ -20,13 +22,15 @@ const dataTransformSchema = Schema.Struct({
     Schema.Union([Schema.String, Schema.Array(Schema.NullOr(Schema.String))])
   ),
   from: Schema.optional(Schema.String),
-  offset: Schema.optional(Schema.String),
+  offset: Schema.optional(Schema.Unknown),
   type: Schema.optional(Schema.String),
 });
 
 export const dataSetSchema = Schema.Struct({
   name: Schema.String,
-  source: Schema.optional(Schema.String),
+  source: Schema.optional(
+    Schema.Union([Schema.String, Schema.Array(Schema.String)])
+  ),
   transform: Schema.optional(Schema.Array(dataTransformSchema)),
   url: Schema.optional(Schema.Unknown),
 });
@@ -38,6 +42,9 @@ type DataTransform = typeof dataTransformSchema.Type;
 export interface DatasetLineage {
   readonly binFields: ReadonlyMap<string, ReadonlySet<string>>;
   readonly blockedDatasets: ReadonlySet<string>;
+  readonly hierarchies: ReadonlySet<string>;
+  readonly dynamicStacks: ReadonlySet<string>;
+  readonly pieDatasets: ReadonlySet<string>;
   readonly stackFields: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
@@ -78,28 +85,64 @@ const applyTransformStep = (
   }
 };
 
+const HIERARCHY = new Set(["partition", "treemap", "pack"]);
+
 const applyDatasetEntry = (
   dataset: DataSet,
   binFields: Map<string, Set<string>>,
   stackFields: Map<string, Set<string>>,
-  blockedDatasets: Set<string>
+  flags: {
+    blockedDatasets: Set<string>;
+    pieDatasets: Set<string>;
+    hierarchies: Set<string>;
+    dynamicStacks: Set<string>;
+  }
 ) => {
-  const bins = new Set<string>(
-    dataset.source === undefined ? undefined : binFields.get(dataset.source)
+  const { blockedDatasets, pieDatasets, hierarchies, dynamicStacks } = flags;
+
+  const sources = Predicate.isString(dataset.source)
+    ? [dataset.source]
+    : (dataset.source ?? []);
+
+  const bins = new Set(
+    sources.flatMap((name) => [...(binFields.get(name) ?? [])])
   );
 
-  const stacks = new Set<string>(
-    dataset.source === undefined ? undefined : stackFields.get(dataset.source)
+  const stacks = new Set(
+    sources.flatMap((name) => [...(stackFields.get(name) ?? [])])
   );
 
   if (
     dataset.url !== undefined ||
-    (dataset.source !== undefined && blockedDatasets.has(dataset.source))
+    sources.some((name) => blockedDatasets.has(name))
   ) {
     blockedDatasets.add(dataset.name);
   }
 
+  if (
+    sources.some((name) => pieDatasets.has(name)) ||
+    dataset.transform?.some((step) => step.type === "pie") === true
+  ) {
+    pieDatasets.add(dataset.name);
+  }
+
+  if (sources.some((name) => hierarchies.has(name))) {
+    hierarchies.add(dataset.name);
+  }
+
+  if (sources.some((name) => dynamicStacks.has(name))) {
+    dynamicStacks.add(dataset.name);
+  }
+
   for (const step of dataset.transform ?? []) {
+    if (HIERARCHY.has(step.type ?? "")) {
+      hierarchies.add(dataset.name);
+    }
+
+    if (step.type === "stack" && Predicate.isObject(step.offset)) {
+      dynamicStacks.add(dataset.name);
+    }
+
     applyTransformStep(step, bins, stacks);
 
     if (
@@ -123,6 +166,9 @@ export const extendDatasetLineage = (
   const binFields = new Map<string, Set<string>>();
   const stackFields = new Map<string, Set<string>>();
   const blockedDatasets = new Set<string>(parent?.blockedDatasets);
+  const pieDatasets = new Set<string>(parent?.pieDatasets);
+  const hierarchies = new Set(parent?.hierarchies);
+  const dynamicStacks = new Set(parent?.dynamicStacks);
 
   for (const [name, fields] of parent?.binFields ?? []) {
     binFields.set(name, new Set(fields));
@@ -133,10 +179,22 @@ export const extendDatasetLineage = (
   }
 
   for (const dataset of datasets ?? []) {
-    applyDatasetEntry(dataset, binFields, stackFields, blockedDatasets);
+    applyDatasetEntry(dataset, binFields, stackFields, {
+      blockedDatasets,
+      pieDatasets,
+      hierarchies,
+      dynamicStacks,
+    });
   }
 
-  return { binFields, blockedDatasets, stackFields } satisfies DatasetLineage;
+  return {
+    binFields,
+    blockedDatasets,
+    stackFields,
+    pieDatasets,
+    hierarchies,
+    dynamicStacks,
+  } satisfies DatasetLineage;
 };
 
 /** Extracts dataset names referenced by a compiled Vega scale domain. */

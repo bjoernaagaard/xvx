@@ -22,7 +22,7 @@
     },
     "apps/xvx": {
       "name": "xvx-lint",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "bin": {
         "xvx": "dist/index.js",
         "xvx-lint": "dist/index.js",
@@ -49,7 +49,7 @@
     },
     "packages/core": {
       "name": "@xvx/core",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "dependencies": {
         "colorjs.io": "0.7.1",
         "culori": "4.0.2",
@@ -64,7 +64,7 @@
     },
     "packages/render": {
       "name": "@xvx/render",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "dependencies": {
         "@axe-core/playwright": "4.14.1",
         "@xvx/core": "workspace:*",
@@ -75,7 +75,7 @@
     },
     "packages/spec": {
       "name": "@xvx/spec",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "dependencies": {
         "@stoplight/spectral-core": "1.24.1",
         "@stoplight/spectral-functions": "1.11.1",
@@ -84,6 +84,7 @@
         "@xvx/core": "workspace:*",
         "effect": "catalog:",
         "vega": "6.4.4",
+        "vega-interpreter": "2.3.4",
         "vega-lite": "6.5.0",
       },
     },
@@ -820,6 +821,8 @@
     "vega-geo": ["vega-geo@5.1.5", "", { "dependencies": { "d3-array": "^3.2.4", "d3-color": "^3.1.0", "d3-geo": "^3.1.1", "vega-canvas": "^2.0.0", "vega-dataflow": "^6.1.6", "vega-projection": "^2.1.5", "vega-statistics": "^2.0.1", "vega-util": "^2.1.5" } }, "sha512-6rykIFBjZwuVqOONOgDVAWmPd9cGGl66TOXLzAM8XCc9dJ6n7ifOjxVpZmn+hFkMvgGecWp9kzy4H67o/q3VWg=="],
 
     "vega-hierarchy": ["vega-hierarchy@5.1.5", "", { "dependencies": { "d3-hierarchy": "^3.1.2", "vega-dataflow": "^6.1.6", "vega-util": "^2.1.5" } }, "sha512-4FkHXr66x6MLJUNb66wcUVltpKBhWXHIzaKvnrBHBl6lhDAVY5nfF8q6sbpdLyHJQTdDPphwFnWWjPzlxL2vKg=="],
+
+    "vega-interpreter": ["vega-interpreter@2.3.4", "", { "dependencies": { "vega-util": "^2.1.5" } }, "sha512-npVKtNU1VMFQwwAmTcccrU2MS55eQz91WViz6aFXnRsmetqNLmelTIzGIB/LANOpDE4LucxB9jQ3N5O7kqEcKg=="],
 
     "vega-label": ["vega-label@2.1.6", "", { "dependencies": { "vega-canvas": "^2.0.0", "vega-dataflow": "^6.1.6", "vega-scenegraph": "^5.3.3", "vega-util": "^2.1.5" } }, "sha512-vospJ4e2OT9qUA85SaFKFNRtDanimsCtB4nOUyoJ7TdC6p3HyMCx5dH/cu3RTpsHW4LxKLk92aM9+2RKB5VFDQ=="],
 

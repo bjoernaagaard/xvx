@@ -1,5 +1,5 @@
 import { isTransparentColor } from "@xvx/core";
-import type { Page } from "playwright";
+import type { Frame } from "playwright";
 
 import { resolveAuditRoots } from "./audit-roots.ts";
 import {
@@ -44,35 +44,41 @@ const hasVisibleSvgPaint = (paint: SvgPaint) =>
   (!isTransparentColor(paint.fill) && paint.fillOpacity > 0) ||
   hasVisibleStrokePaint(paint);
 
-/** Extracts rendered layout, SVG typography, table styling, uninspectable figures, and overflow metrics inside the audit roots of a Playwright page (after axe-core injection). */
-export const inspectRenderedDom = async (page: Page, rootSelector?: string) => {
-  const roots = await resolveAuditRoots(page, rootSelector);
-  const scope = await page.evaluateHandle(createAuditScope, roots);
+/** Extracts rendered layout, SVG typography, table styling, uninspectable figures, and overflow metrics inside the audit roots of a Playwright frame (after axe-core injection). Once `signal` aborts, it leaves `window.axe` alone because the caller's may be back. */
+export const inspectRenderedDom = async (
+  frame: Frame,
+  signal: AbortSignal,
+  rootSelector?: string
+) => {
+  const roots = await resolveAuditRoots(frame, rootSelector);
+  signal.throwIfAborted();
+  const scope = await frame.evaluateHandle(createAuditScope, roots);
   await roots.dispose();
+  signal.throwIfAborted();
 
-  await page.evaluate(() => {
+  await frame.evaluate(() => {
     window.axe?.setup?.(document);
   });
 
   try {
-    const rawBoxes = await page.evaluate(collectLabelBoxes, scope);
+    const rawBoxes = await frame.evaluate(collectLabelBoxes, scope);
 
     const boxes: RotatedLabelBox[] = rawBoxes.filter(
       (box) => box.paint === null || hasVisibleSvgPaint(box.paint)
     );
 
-    const allRawTexts = await page.evaluate(collectRawSvgTexts, scope);
+    const allRawTexts = await frame.evaluate(collectRawSvgTexts, scope);
 
     const rawTexts = allRawTexts.filter((sample) => hasVisibleSvgPaint(sample));
 
     const textIndices = rawTexts.map((item) => item.textIndex);
 
-    const ancestorLayers = await page.evaluate(collectHtmlAncestorLayers, {
+    const ancestorLayers = await frame.evaluate(collectHtmlAncestorLayers, {
       indices: textIndices,
       scope,
     });
 
-    const underlayCandidates = await page.evaluate(
+    const underlayCandidates = await frame.evaluate(
       collectSvgUnderlayCandidates,
       { indices: textIndices, scope }
     );
@@ -108,10 +114,10 @@ export const inspectRenderedDom = async (page: Page, rootSelector?: string) => {
       };
     });
 
-    const tableCells = await page.evaluate(collectTableCells, scope);
-    const overflow = await page.evaluate(collectOverflow, scope);
+    const tableCells = await frame.evaluate(collectTableCells, scope);
+    const overflow = await frame.evaluate(collectOverflow, scope);
 
-    const candidates = await page.evaluate(collectFigureCandidates, scope);
+    const candidates = await frame.evaluate(collectFigureCandidates, scope);
     const labelledSvgKeys = new Set(rawTexts.map((sample) => sample.svgKey));
 
     const uninspectableFigures = candidates.filter(
@@ -123,9 +129,12 @@ export const inspectRenderedDom = async (page: Page, rootSelector?: string) => {
 
     return { boxes, overflow, svgTexts, tableCells, uninspectableFigures };
   } finally {
-    await page.evaluate(() => {
-      window.axe?.teardown?.();
-    });
+    if (!signal.aborted) {
+      await frame.evaluate(() => {
+        window.axe?.teardown?.();
+      });
+    }
+
     await scope.dispose();
   }
 };

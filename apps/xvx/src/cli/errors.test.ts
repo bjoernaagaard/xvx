@@ -36,6 +36,7 @@ let stdout: string;
 let stderr: string;
 let exitCode: number;
 let sarifStdout: string;
+let sarifStderr: string;
 let sarifExitCode: number;
 
 beforeAll(async () => {
@@ -68,6 +69,14 @@ beforeAll(async () => {
       path.join(fixtureDir, "invalid.json"),
       JSON.stringify({ title: "private input" })
     ),
+    Bun.write(
+      path.join(fixtureDir, "predicate.vl.json"),
+      JSON.stringify({
+        data,
+        mark: "point",
+        transform: [{ filter: { field: "private input" } }],
+      })
+    ),
   ]);
 
   const entry = (await Bun.file(bundled).exists()) ? bundled : source;
@@ -97,7 +106,16 @@ beforeAll(async () => {
   );
 
   const sarifChild = Bun.spawn(
-    ["bun", entry, "check", "broken.json", "missing.json", "--format", "sarif"],
+    [
+      "bun",
+      entry,
+      "check",
+      "broken.json",
+      "missing.json",
+      "predicate.vl.json",
+      "--format",
+      "sarif",
+    ],
     {
       cwd: fixtureDir,
       stderr: "pipe",
@@ -106,13 +124,15 @@ beforeAll(async () => {
     }
   );
 
-  [stdout, stderr, exitCode, sarifStdout, sarifExitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-    new Response(sarifChild.stdout).text(),
-    sarifChild.exited,
-  ]);
+  [stdout, stderr, exitCode, sarifStdout, sarifStderr, sarifExitCode] =
+    await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+      new Response(sarifChild.stdout).text(),
+      new Response(sarifChild.stderr).text(),
+      sarifChild.exited,
+    ]);
 }, 30_000);
 
 afterAll(async () => {
@@ -165,11 +185,21 @@ describe("xvx check input failures", () => {
 
     const invocation = log.runs[0]?.invocations[0];
     expect(invocation?.executionSuccessful).toBe(false);
-    expect(invocation?.toolExecutionNotifications).toHaveLength(2);
+    expect(invocation?.toolExecutionNotifications).toHaveLength(3);
     expect(
       invocation?.toolExecutionNotifications.some((item) =>
         item.message.text.includes("missing.json")
       )
     ).toBe(true);
+  });
+
+  test("omits rejected field predicates from stderr and SARIF invocations", () => {
+    const failure =
+      "predicate.vl.json: Spec lint failed during compile: Invalid field predicate";
+
+    expect(sarifStderr).toContain(failure);
+    expect(sarifStdout).toContain(failure);
+    expect(sarifStderr).not.toContain("private input");
+    expect(sarifStdout).not.toContain("private input");
   });
 });

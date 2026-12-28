@@ -1,6 +1,27 @@
 [
   {
-    "applicability": "Compiled magnitude bar marks (`rect` with `bar` style) encoding a linear quantitative scale without range endpoints (`x2`/`y2` data fields) or binning.",
+    "applicability": "Declarative specifications that require unavailable data, unsupported Vega features, or evaluation outside offline resource limits.",
+    "defaultSeverity": "note",
+    "domain": "charts",
+    "expectation": "Offline evaluation can establish the chart's realized marks and scales.",
+    "id": "spec/incomplete-evaluation",
+    "layer": "spec",
+    "profiles": [
+      "default",
+      "analytical",
+      "publication",
+      "accessibility",
+      "strict"
+    ],
+    "remediation": "Provide inline data and a bounded Vega 6 compatible specification or verify the chart manually.",
+    "sources": [
+      { "id": "chartability", "locator": "Robust", "stance": "supports" }
+    ],
+    "strength": "advisory",
+    "summary": "Offline evaluation could not verify the entire chart."
+  },
+  {
+    "applicability": "Magnitude rectangles with a quantitative baseline or zero-based stack, excluding bins, interval endpoints, and log scales.",
     "defaultSeverity": "error",
     "domain": "charts",
     "expectation": "The evaluated quantitative scale domain includes zero so bar lengths remain proportional to magnitude.",
@@ -53,7 +74,7 @@
     "summary": "Limit pie and donut charts to five or fewer categories."
   },
   {
-    "applicability": "Specifications selecting a named color scheme on an encoding or config scale.",
+    "applicability": "Specifications selecting a named color scheme on a scale, encoding, or config.",
     "defaultSeverity": "warning",
     "domain": "perception",
     "expectation": "Named schemes avoid rainbow and jet colormaps that introduce non-monotonic luminance bands.",
@@ -77,7 +98,7 @@
     "summary": "Avoid rainbow and jet color schemes."
   },
   {
-    "applicability": "Specifications declaring explicit color range arrays on discrete (nominal or ordinal) color or fill encodings.",
+    "applicability": "Specifications declaring explicit color range arrays on discrete color scales or color and fill encodings.",
     "defaultSeverity": "warning",
     "domain": "perception",
     "expectation": "Every pair of discrete palette colors meets the XVX default separation threshold (CIE deltaE2000 >= 12) under normal vision and simulated color-vision deficiencies.",
@@ -152,7 +173,7 @@
     "summary": "Do not use Mercator projection for area-encoded thematic maps."
   },
   {
-    "applicability": "Geoshape specifications encoding a quantitative field with fill color.",
+    "applicability": "Geoshape specifications encoding a quantitative field with area color or opacity.",
     "defaultSeverity": "note",
     "domain": "maps",
     "expectation": "Color-encoded choropleth values represent normalized rates, ratios, or densities rather than raw counts.",
@@ -318,7 +339,7 @@
     "summary": "Blocked external resources prevented complete offline rendering."
   },
   {
-    "applicability": "Figures drawn on `<canvas>`, SVGs embedded as `<img src=\"data:image/svg+xml...\">`, and SVGs with path outlines but no `<text>` elements.",
+    "applicability": "Raster-only outputs in saved Jupyter notebooks, figures drawn on `<canvas>`, SVGs embedded as `<img src=\"data:image/svg+xml...\">`, and SVGs with path outlines but no `<text>` elements.",
     "defaultSeverity": "note",
     "domain": "layout",
     "expectation": "The DOM exposes labels and their bounds. XVX reports `cantTell` when it cannot reliably identify rendered text or measure its geometry.",

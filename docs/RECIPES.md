@@ -4,9 +4,17 @@ Every command and snippet below was verified against a packed `xvx-lint` tarball
 
 ## CLI batching and standard input
 
-`xvx check` accepts one or more file paths and `-` for standard input. Chrome launches lazily once per command only when at least one HTML or SVG input is present, so Vega-Lite specs pay zero browser startup cost.
+`xvx check` accepts one or more file paths and `-` for standard input. Chrome launches lazily once per command, only when an input contains HTML or SVG to render. Vega-Lite specs, raw Vega specs, and notebooks that contain only specs or raster images never start it.
 
-Supported file extensions are `.vl.json`, `.json`, `.html`, `.htm`, and `.svg`. Unknown extensions fail with exit code `3`. Standard input (`-`) requires `--input-format <svg|html|vl.json>`, enforces strict UTF-8 and a 16 MiB limit, and defaults to `stdin.<format>` unless `--stdin-filename <name>` is given.
+| Extension | Checked as |
+| --- | --- |
+| `.vl.json` | Vega-Lite |
+| `.vg.json` | Raw Vega v5 or v6 |
+| `.json` | Raw Vega when `$schema` is a Vega v5 or v6 URL; otherwise Vega-Lite |
+| `.ipynb` | Saved outputs of a Jupyter notebook (`nbformat` 4) |
+| `.html`, `.htm`, `.svg` | Rendered figure |
+
+Unknown extensions fail with exit code `3`. Standard input (`-`) requires `--input-format <svg|html|vl.json|vg.json|ipynb>`, enforces strict UTF-8 and a 16 MiB limit, and defaults to `stdin.<format>` unless `--stdin-filename <name>` is given.
 
 ```bash
 # Batch Vega-Lite specs and rendered figures in one invocation
@@ -119,6 +127,67 @@ PY
 
 Truncating the y-axis domain (`y=alt.Y("val:Q", scale=alt.Scale(domain=[10, 30]))`, or unstacked `alt.Scale(zero=False)` with `stack=None`) causes `xvx` to exit `1` with `chart/bar-zero-baseline`.
 
+## Raw Vega
+
+Raw Vega v5 and v6 specs run through the same offline evaluation as Vega-Lite and never start Chrome. Name files `.vg.json`, or keep `.json` with a Vega `$schema`:
+
+```bash
+xvx check chart.vg.json
+cat chart.vg.json | xvx check - --input-format vg.json --stdin-filename sales.vg.json
+```
+
+A schema-less `.json` file is checked as Vega-Lite, so give schema-less raw Vega the `.vg.json` extension. XVX bundles the Vega 6 schema and runtime. A Vega 5 spec that they cannot verify, or a spec that exceeds the [evaluation limits](../SECURITY.md#spec-evaluation-limits), gets a `cantTell` `spec/incomplete-evaluation` notice instead of a pass.
+
+## Jupyter notebooks (`.ipynb`)
+
+`xvx check` reads the outputs already saved in an `nbformat` 4 notebook. It never executes cells, so run and save the notebook first:
+
+```bash
+jupyter nbconvert --to notebook --execute --inplace report.ipynb
+xvx check report.ipynb --format sarif
+cat report.ipynb | xvx check - --input-format ipynb --stdin-filename report.ipynb
+```
+
+XVX checks one representation per `display_data` or `execute_result` output, the first of these that the output contains:
+
+1. Vega-Lite (`application/vnd.vegalite.v*`), newest major version first
+2. Vega (`application/vnd.vega.v*`), newest major version first
+3. `image/svg+xml`
+4. `text/html`
+5. Any other `image/*` type, reported as a `cantTell` `render/uninspectable-figure` notice
+
+Other outputs, such as plain text, streams, errors, and Plotly JSON without HTML, are skipped without a notice.
+
+Diagnostics point to `report.ipynb#cell=1&output=0`, with 0-based indices into `cells` and that cell's `outputs`. They have no line number, because a line in a saved payload is not a line in the notebook file.
+
+### Save inspectable outputs
+
+Altair's default renderer saves HTML that loads Vega from a CDN, which XVX blocks. Save the spec instead:
+
+```python
+import altair as alt
+from IPython.display import display
+
+data = alt.InlineData(values=[{"cat": "A", "val": 10}, {"cat": "B", "val": 25}])
+chart = alt.Chart(data).mark_bar().encode(x="cat:N", y="val:Q")
+display({"application/vnd.vegalite.v6+json": chart.to_dict()}, raw=True)
+```
+
+Matplotlib saves PNG by default. Switch the inline backend to SVG with real text and a title:
+
+```python
+%config InlineBackend.figure_formats = ["svg"]
+%config InlineBackend.print_figure_kwargs = {"metadata": {"Title": "Quarterly sales bar chart"}}
+import matplotlib.pyplot as plt
+
+plt.rcParams["svg.fonttype"] = "none"
+plt.bar(["A", "B"], [10, 25]);
+```
+
+XVX renders HTML outputs, such as pandas tables, on a white page without Jupyter's own theme styles. Set number alignment and `tabular-nums` in the output itself, for example with a pandas `Styler`.
+
+Limits: 16 MiB per notebook, 10,000 cells, 200 figure outputs, and 8 MiB per output. Every failure exits `3`. When one output is malformed, too large, or cannot be checked, XVX still reports the others and records the failure in SARIF `invocations`.
+
 ## R `svglite::stringSVG()`
 
 `svglite` emits real `<text>` elements, so `xvx` can inspect label geometry and contrast immediately. Because `svglite` omits a root `<title>`, insert one on `<svg>` so `a11y/svg-img-alt` passes:
@@ -206,7 +275,7 @@ Run `quarto render`. A clean figure exits `0`; changing the text fill to `#ddddd
 
 ## Playwright Test (`xvx-lint/playwright`)
 
-`xvx-lint/playwright` exports `checkPage(page, options?)` and `checkFigure(page, rootSelector, options?)` as Node-compatible ESM with TypeScript declarations. Both functions resolve to `readonly Diagnostic[]` (including blocking errors) so tests assert on the returned array; they reject with `RenderLintError` only when an audit cannot run (empty, invalid, or unmatched `rootSelector`, a closed page, or a timeout beyond 15 seconds).
+`xvx-lint/playwright` exports `checkPage(target, options?)` and `checkFigure(target, rootSelector, options?)` as Node-compatible ESM with TypeScript declarations. `target` is a Playwright `Page` or `Frame`. Both functions resolve to `readonly Diagnostic[]` (including blocking errors) so tests assert on the returned array; they reject with `RenderLintError` only when an audit cannot run (empty, invalid, or unmatched `rootSelector`, a closed page, a frame that is detached, has no rendered size, or cannot run scripts, or a timeout beyond 15 seconds).
 
 ### Peer dependency and `Page` type alignment
 
@@ -275,3 +344,129 @@ test("bad figure reports perception/svg-text-contrast", async ({ page }) => {
 ```
 
 Run `npx playwright test`. Because `checkPage` and `checkFigure` audit a caller-owned browser context, review [SECURITY.md](../SECURITY.md#caller-owned-page-audits) before auditing untrusted content.
+
+## Frame audits in component tests
+
+Pass a `Frame` to audit a figure inside an iframe. Selectors resolve inside that frame, and visible frames nested in it, unless `aria-hidden="true"`, are reported as `cantTell` `a11y/frame-tested` notices.
+
+### Vitest Browser Mode
+
+Vitest renders each test file in an iframe. Audit that `Frame` from a server-side command.
+
+```ts
+// audit-command.ts
+import type { BrowserCommand } from "vitest/node";
+import { checkFigure } from "xvx-lint/playwright";
+
+type Diagnostics = Awaited<ReturnType<typeof checkFigure>>;
+
+export const auditFigure: BrowserCommand<[rootSelector: string]> = async (
+  context,
+  rootSelector
+) => {
+  try {
+    return await checkFigure(await context.frame(), rootSelector);
+  } catch (error) {
+    // Vitest's RPC drops RenderLintError's message, so rethrow with the cause.
+    const reason =
+      error instanceof Error ? (error.cause ?? error.message) : error;
+    throw new Error(`xvx could not audit ${rootSelector}: ${String(reason)}`);
+  }
+};
+
+declare module "vitest/browser" {
+  interface BrowserCommands {
+    auditFigure: (rootSelector: string) => Promise<Diagnostics>;
+  }
+}
+```
+
+```ts
+// vitest.config.ts
+import { playwright } from "@vitest/browser-playwright";
+import { defineConfig } from "vitest/config";
+
+import { auditFigure } from "./audit-command.ts";
+
+export default defineConfig({
+  test: {
+    browser: {
+      commands: { auditFigure },
+      enabled: true,
+      headless: true,
+      instances: [{ browser: "chromium" }],
+      provider: playwright({
+        launchOptions: { channel: "chrome", chromiumSandbox: true },
+      }),
+    },
+  },
+});
+```
+
+```ts
+// figure.test.ts
+import { expect, test } from "vitest";
+import { commands } from "vitest/browser";
+
+test("revenue figure has no blocking defects", async () => {
+  document.body.innerHTML = `<section id="figure">…</section>`;
+  const diagnostics = await commands.auditFigure("#figure");
+  expect(
+    diagnostics.filter((d) => d.outcome === "failed" && d.severity === "error")
+  ).toEqual([]);
+});
+```
+
+Use `context.frame()`, not `context.iframe`, which is a `FrameLocator`. To audit the whole test document, call `checkPage(await context.frame())`.
+
+### `@storybook/addon-vitest`
+
+Reuse `audit-command.ts` and register the command in the Storybook project.
+
+```ts
+// vitest.config.ts
+import { storybookTest } from "@storybook/addon-vitest/vitest-plugin";
+import { playwright } from "@vitest/browser-playwright";
+import { defineConfig } from "vitest/config";
+
+import { auditFigure } from "./audit-command.ts";
+
+export default defineConfig({
+  test: {
+    projects: [
+      {
+        extends: true,
+        plugins: [
+          storybookTest({ configDir: `${import.meta.dirname}/.storybook` }),
+        ],
+        test: {
+          browser: {
+            commands: { auditFigure },
+            enabled: true,
+            headless: true,
+            instances: [{ browser: "chromium" }],
+            provider: playwright({
+              launchOptions: { channel: "chrome", chromiumSandbox: true },
+            }),
+          },
+          name: "storybook",
+        },
+      },
+    ],
+  },
+});
+```
+
+```tsx
+// Figure.stories.tsx (inside a story; `expect` comes from "storybook/test")
+play: async () => {
+  // "vitest/browser" works only under Vitest, so skip the audit in the Storybook UI.
+  if ("__vitest_browser__" in globalThis) {
+    const { commands } = await import("vitest/browser");
+    const diagnostics = await commands.auditFigure("#figure");
+    await expect(
+      diagnostics.filter((d) => d.outcome === "failed" && d.severity === "error")
+    ).toEqual([]);
+  }
+},
+```

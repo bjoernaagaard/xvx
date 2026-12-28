@@ -2,9 +2,11 @@ import type {
   RuleDefinition,
   RulesetDefinition,
 } from "@stoplight/spectral-core";
-import { pattern } from "@stoplight/spectral-functions";
+import { pattern, schema } from "@stoplight/spectral-functions";
 import { Predicate } from "effect";
+import vegaSchema from "vega/vega-schema.json" with { type: "json" };
 
+import { ordinalPalette, opposingAxes } from "./raw-rules.ts";
 import {
   dualYAxisFunction,
   facetScalesFunction,
@@ -94,6 +96,54 @@ export const XVX_SPECTRAL_RULESET = {
         severity: "warn",
       },
       { function: facetScalesFunction }
+    ),
+  },
+} satisfies RulesetDefinition;
+
+/** Uses Vega's bundled draft-07 schema without resolving input references. */
+export const VEGA_VALIDATION = {
+  rules: {
+    "vega-schema": defineSpectralRule(
+      {
+        given: "$",
+        resolved: false,
+        severity: "error",
+        message: "Invalid Vega specification.",
+      },
+      { function: schema, functionOptions: { schema: vegaSchema } }
+    ),
+  },
+} satisfies RulesetDefinition;
+
+/** Static Vega checks run against the original source for exact Spectral locations. */
+export const VEGA_RULESET: RulesetDefinition = {
+  rules: {
+    "chart/no-dual-y-axis": defineSpectralRule(
+      {
+        given: ["$", "$..marks[*]"],
+        resolved: false,
+        severity: "warn",
+        message: "{{error}}",
+      },
+      { function: opposingAxes }
+    ),
+    "color/no-rainbow-palette": {
+      ...XVX_SPECTRAL_RULESET.rules["color/no-rainbow-palette"],
+      given: [
+        "$..scales[*].range.scheme",
+        "$..scales[*].range.scheme.name",
+        "$..config.range..scheme",
+        "$..config.range..scheme.name",
+      ],
+    },
+    "color/palette-cvd-distinguishable": defineSpectralRule(
+      {
+        given: "$..scales[*]",
+        resolved: false,
+        severity: "warn",
+        message: "{{error}}",
+      },
+      { function: ordinalPalette }
     ),
   },
 } satisfies RulesetDefinition;
