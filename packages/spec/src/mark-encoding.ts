@@ -111,18 +111,20 @@ const panelArcRange = (scene: Scene) => {
 
 /** Detects sibling arc panels that split one circle across distinct start angles rather than independent pies or half-donuts. */
 export const isSplitPie = (scenes: readonly Scene[]) => {
-  const ranges = scenes
+  const partial = scenes
     .values()
     .map(panelArcRange)
-    .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+    .filter(
+      (entry): entry is NonNullable<typeof entry> =>
+        entry !== null && entry.sweep < FULL_CIRCLE
+    )
     .toArray();
 
-  const [first] = ranges;
+  const [first] = partial;
 
   return (
     first !== undefined &&
-    ranges.length > 1 &&
-    ranges.some(({ sweep }) => sweep < FULL_CIRCLE) &&
-    ranges.some(({ start }) => Math.abs(start - first.start) > 1e-6)
+    partial.length > 1 &&
+    partial.some(({ start }) => start !== first.start)
   );
 };

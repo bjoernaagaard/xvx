@@ -411,28 +411,33 @@ describe("pie panels", () => {
         { ruleId: "chart/bar-zero-baseline", outcome: "cantTell" },
       ]);
 
-      const unevenSplit = yield* raw({
-        data: [
-          {
-            name: "t",
-            values: Array.from({ length: 8 }, (_, c) => ({
-              c,
-              g: c < 4 ? "a" : "b",
-              v: c < 4 ? 1 : 0.001,
-            })),
-            transform: [{ type: "pie", field: "v" }],
-          },
-        ],
-        marks: [
-          {
-            type: "group",
-            from: { facet: { data: "t", name: "f", groupby: "g" } },
-            marks: [{ ...arc, from: { data: "f" } }],
-          },
-        ],
-      });
+      for (const pair of [
+        [1, 0.001],
+        [1, 10_000_000],
+      ] as const) {
+        const unevenSplit = yield* raw({
+          data: [
+            {
+              name: "t",
+              values: Array.from({ length: 8 }, (_, c) => ({
+                c,
+                g: c < 4 ? "a" : "b",
+                v: c < 4 ? pair[0] : pair[1],
+              })),
+              transform: [{ type: "pie", field: "v" }],
+            },
+          ],
+          marks: [
+            {
+              type: "group",
+              from: { facet: { data: "t", name: "f", groupby: "g" } },
+              marks: [{ ...arc, from: { data: "f" } }],
+            },
+          ],
+        });
 
-      expect(unevenSplit).toMatchObject([unknown]);
+        expect(unevenSplit).toMatchObject([unknown]);
+      }
 
       const splitSixTwo = yield* raw({
         data: [
