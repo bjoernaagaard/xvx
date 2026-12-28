@@ -477,7 +477,7 @@ describe("render/uninspectable-figure", () => {
         <svg role="presentation" width="200" height="100">${OUTLINE}</svg>
         <img role="none" src="${SVG_URI}" />
         <img alt="" src="${SVG_URI}" />
-        <button type="button" aria-label="Go"><svg width="64" height="64">${OUTLINE}</svg><canvas></canvas><img alt="Go" src="${SVG_URI}" /></button>
+        <button type="button" aria-label="Go"><svg width="64" height="64">${OUTLINE}</svg><canvas width="64" height="64"></canvas><img alt="Go" width="64" height="64" src="${SVG_URI}" /></button>
         <a href="#top" aria-label="Top"><svg width="64" height="64">${OUTLINE}</svg></a>
         <svg role="img" aria-label="Icon" width="32" height="32"><path d="M0,0 L30,0 L30,30 Z" /></svg>
         <svg role="img" aria-label="Scaled icon" width="64" height="64" viewBox="0 0 24 24"><path d="M0,0 L20,0 L20,20 Z" /></svg>

@@ -2,6 +2,8 @@
 export interface AuditScope {
   /** Returns the element followed by its rendered ancestors, crossing slots and shadow hosts. */
   readonly ancestorsOf: (element: Element) => readonly Element[];
+  /** Like `ancestorsOf`, without `display: contents` elements, whose background, opacity, and clipping never apply. */
+  readonly boxAncestorsOf: (element: Element) => readonly Element[];
   readonly findById: (from: Element, id: string) => Element | null;
   readonly isInRoots: (element: Element) => boolean;
   readonly queryAll: (selector: string) => readonly Element[];
@@ -64,6 +66,10 @@ export const createAuditScope = (roots: readonly Element[]) => {
 
   return {
     ancestorsOf,
+    boxAncestorsOf: (element) =>
+      ancestorsOf(element).filter(
+        (ancestor) => getComputedStyle(ancestor).display !== "contents"
+      ),
     findById: (from, id) => {
       const selector = `#${CSS.escape(id)}`;
       const tree = trees.find((candidate) => candidate === from.getRootNode());

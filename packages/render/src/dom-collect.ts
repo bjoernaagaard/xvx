@@ -20,14 +20,16 @@ export interface OverflowMetrics {
   readonly selector: string;
 }
 
+export interface SvgPaint {
+  readonly fill: string;
+  readonly fillOpacity: number;
+  readonly stroke: string;
+  readonly strokeOpacity: number;
+  readonly strokeWidth: number;
+}
+
 interface RawLabelBox extends RotatedLabelBox {
-  readonly paint: {
-    readonly fill: string;
-    readonly fillOpacity: number;
-    readonly stroke: string;
-    readonly strokeOpacity: number;
-    readonly strokeWidth: number;
-  } | null;
+  readonly paint: SvgPaint | null;
 }
 
 /** Browser-executed extractor for label boxes contained by the audit roots. */
@@ -209,7 +211,7 @@ export const collectRawSvgTexts = (scope: AuditScope) => {
 
     let foregroundOpacity = fillOpacity;
 
-    for (const ancestor of scope.ancestorsOf(element)) {
+    for (const ancestor of scope.boxAncestorsOf(element)) {
       const ancestorOpacity = Number(getComputedStyle(ancestor).opacity);
 
       if (Number.isFinite(ancestorOpacity)) {
@@ -268,7 +270,7 @@ export const collectHtmlAncestorLayers = ({ indices, scope }: TextLookup) =>
 
     const htmlLayers: string[] = [];
 
-    for (const ancestor of scope.ancestorsOf(element)) {
+    for (const ancestor of scope.boxAncestorsOf(element)) {
       const style = getComputedStyle(ancestor);
 
       if (style.backgroundImage !== "none") {
