@@ -1,6 +1,7 @@
 import { isTransparentColor } from "@xvx/core";
 import { Schema, Predicate } from "effect";
 import { array } from "vega";
+import type { Scene } from "vega";
 
 export const endpointObjectSchema = Schema.Struct({
   field: Schema.optional(
@@ -84,5 +85,44 @@ export const hasGeoAreaEncoding = (
     (hasDataEncoding(fillRules) ||
       hasDataEncoding(fillOpacityRules) ||
       hasDataEncoding(opacityRules))
+  );
+};
+
+const FULL_CIRCLE = 2 * Math.PI - 1e-9;
+
+const panelArcRange = (scene: Scene) => {
+  let sweep = 0;
+  let start = Number.POSITIVE_INFINITY;
+
+  for (const item of scene.items) {
+    const a: unknown = "startAngle" in item ? item.startAngle : undefined;
+    const b: unknown = "endAngle" in item ? item.endAngle : undefined;
+
+    if (!Predicate.isNumber(a) || !Predicate.isNumber(b)) {
+      return null;
+    }
+
+    sweep += Math.abs(b - a);
+    start = Math.min(start, a, b);
+  }
+
+  return sweep > 0 ? { start, sweep } : null;
+};
+
+/** Detects sibling arc panels that split one circle across distinct start angles rather than independent pies or half-donuts. */
+export const isSplitPie = (scenes: readonly Scene[]) => {
+  const ranges = scenes
+    .values()
+    .map(panelArcRange)
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+    .toArray();
+
+  const [first] = ranges;
+
+  return (
+    first !== undefined &&
+    ranges.length > 1 &&
+    ranges.some(({ sweep }) => sweep < FULL_CIRCLE) &&
+    ranges.some(({ start }) => Math.abs(start - first.start) > 1e-6)
   );
 };

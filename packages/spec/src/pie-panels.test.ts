@@ -356,4 +356,130 @@ describe("pie panels", () => {
       );
     })
   );
+
+  effectTest(
+    "preserves blocked lineage for shadowed lookup, catches uneven/6+2/stack splits, and keeps independent half-donuts clean",
+    Effect.gen(function* lookupAndHalfDonut() {
+      const shadowedLookup = yield* raw({
+        data: [remote],
+        scales: [
+          {
+            name: "y",
+            type: "linear",
+            zero: false,
+            domain: [30, 50],
+            range: "height",
+          },
+        ],
+        marks: [
+          {
+            type: "group",
+            data: [
+              {
+                name: "t",
+                values: [{ k: 1, v: 40 }],
+                transform: [
+                  {
+                    type: "lookup",
+                    from: "t",
+                    key: "k",
+                    fields: ["k"],
+                    as: ["details"],
+                  },
+                ],
+              },
+            ],
+            marks: [
+              {
+                type: "rect",
+                from: { data: "t" },
+                encode: {
+                  enter: {
+                    y: { scale: "y", field: "v" },
+                    y2: { scale: "y", value: 0 },
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      });
+
+      expect(
+        shadowedLookup.filter((d) => d.ruleId === "chart/bar-zero-baseline")
+      ).toMatchObject([
+        { ruleId: "chart/bar-zero-baseline", outcome: "cantTell" },
+      ]);
+
+      const unevenSplit = yield* raw({
+        data: [
+          {
+            name: "t",
+            values: Array.from({ length: 8 }, (_, c) => ({
+              c,
+              g: c < 4 ? "a" : "b",
+              v: c < 4 ? 1 : 0.001,
+            })),
+            transform: [{ type: "pie", field: "v" }],
+          },
+        ],
+        marks: [
+          {
+            type: "group",
+            from: { facet: { data: "t", name: "f", groupby: "g" } },
+            marks: [{ ...arc, from: { data: "f" } }],
+          },
+        ],
+      });
+
+      expect(unevenSplit).toMatchObject([unknown]);
+
+      const splitSixTwo = yield* raw({
+        data: [
+          {
+            name: "t",
+            values: Array.from({ length: 8 }, (_, c) => ({
+              c,
+              g: c < 6 ? "a" : "b",
+              v: 1,
+            })),
+            transform: [{ type: "pie", field: "v" }],
+          },
+        ],
+        marks: [
+          {
+            type: "group",
+            from: { facet: { data: "t", name: "f", groupby: "g" } },
+            marks: [{ ...arc, from: { data: "f" } }],
+          },
+        ],
+      });
+
+      expect(splitSixTwo).toMatchObject([unknown]);
+
+      const halfDonuts = yield* raw({
+        data: [{ name: "outer", values: [{ g: 0 }, { g: 1 }] }],
+        marks: [
+          {
+            type: "group",
+            from: { data: "outer" },
+            data: [
+              {
+                name: "local",
+                values: [
+                  { c: 0, v: 1 },
+                  { c: 1, v: 2 },
+                  { c: 2, v: 3 },
+                ],
+                transform: [{ type: "pie", field: "v", endAngle: Math.PI }],
+              },
+            ],
+            marks: [{ ...arc, from: { data: "local" } }],
+          },
+        ],
+      });
+
+      expect(halfDonuts).toEqual([]);
+    })
+  );
 });

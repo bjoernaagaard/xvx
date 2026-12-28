@@ -10,7 +10,11 @@ import {
   scaleTypeSchema,
 } from "./dataset-lineage.ts";
 import type { DatasetLineage } from "./dataset-lineage.ts";
-import { channelsSchema, hasGeoAreaEncoding } from "./mark-encoding.ts";
+import {
+  channelsSchema,
+  hasGeoAreaEncoding,
+  isSplitPie,
+} from "./mark-encoding.ts";
 import type { EndpointObject, ProductionRule } from "./mark-encoding.ts";
 
 const projectionSchema = Schema.Struct({
@@ -291,29 +295,6 @@ const inspectVerticalTimeMark = (
   }
 };
 
-const FULL_CIRCLE = 2 * Math.PI - 0.01;
-
-const isPartialCirclePanel = (scene: Scene) => {
-  if (scene.items.length === 0) {
-    return false;
-  }
-
-  let sweep = 0;
-
-  for (const item of scene.items) {
-    const start: unknown = "startAngle" in item ? item.startAngle : undefined;
-    const end: unknown = "endAngle" in item ? item.endAngle : undefined;
-
-    if (!Predicate.isNumber(start) || !Predicate.isNumber(end)) {
-      return false;
-    }
-
-    sweep += Math.abs(end - start);
-  }
-
-  return sweep > 0 && sweep < FULL_CIRCLE;
-};
-
 const inspectArc = (
   mark: CompiledMark,
   update: typeof channelsSchema.Type,
@@ -332,35 +313,27 @@ const inspectArc = (
         )
       ))
   ) {
-    const blocked =
-      ctx.lineage.blockedDatasets.has(mark.from.data) || ctx.blockedGroup;
+    const dataBlocked = ctx.lineage.blockedDatasets.has(mark.from.data);
+    const blocked = dataBlocked || ctx.blockedGroup;
 
     if (!blocked && ctx.scenes.length === 0) {
       return;
     }
 
-    const definedScenes = blocked
+    const defined = dataBlocked
       ? []
       : ctx.scenes.filter((scene): scene is Scene => scene !== undefined);
 
-    const counts = definedScenes.map((scene) => scene.items.length);
-
-    const failingPanelCount = counts.filter(
-      (count) => count > MAX_PIE_SLICES
-    ).length;
-
-    const split =
-      !blocked &&
-      failingPanelCount === 0 &&
-      definedScenes.length > 1 &&
-      definedScenes.filter(isPartialCirclePanel).length > 1;
+    const split = !dataBlocked && isSplitPie(defined);
+    const counts = split ? [] : defined.map((scene) => scene.items.length);
 
     targets.pieMarks.push({
       blocked,
-      unresolved: blocked || split || definedScenes.length < ctx.scenes.length,
-      sliceCount: split ? null : (extent(counts)[1] ?? null),
+      unresolved: blocked || split || defined.length < ctx.scenes.length,
+      sliceCount: extent(counts)[1] ?? null,
       panelCount: ctx.scenes.length,
-      failingPanelCount: split ? 0 : failingPanelCount,
+      failingPanelCount: counts.filter((count) => count > MAX_PIE_SLICES)
+        .length,
     });
   }
 };

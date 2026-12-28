@@ -111,6 +111,8 @@ const applyDatasetEntry = (
     sources.flatMap((name) => [...(stackFields.get(name) ?? [])])
   );
 
+  const parentBlocked = blockedDatasets.has(dataset.name);
+
   for (const names of Object.values(flags)) {
     if (sources.some((name) => names.has(name))) {
       names.add(dataset.name);
@@ -141,7 +143,9 @@ const applyDatasetEntry = (
     if (
       step.type === "lookup" &&
       step.from !== undefined &&
-      blockedDatasets.has(step.from)
+      (step.from === dataset.name
+        ? parentBlocked
+        : blockedDatasets.has(step.from))
     ) {
       blockedDatasets.add(dataset.name);
     }
