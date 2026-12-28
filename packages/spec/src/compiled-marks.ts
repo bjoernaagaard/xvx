@@ -1,4 +1,6 @@
 import { Predicate, Schema } from "effect";
+import { array, sceneVisit } from "vega";
+import type { Scene } from "vega";
 
 import { barScale, scaleOrigin } from "./bar-channels.ts";
 import {
@@ -8,11 +10,7 @@ import {
   scaleTypeSchema,
 } from "./dataset-lineage.ts";
 import type { DatasetLineage } from "./dataset-lineage.ts";
-import {
-  channelsSchema,
-  hasGeoAreaEncoding,
-  toRuleArray,
-} from "./mark-encoding.ts";
+import { channelsSchema, hasGeoAreaEncoding } from "./mark-encoding.ts";
 import type { EndpointObject, ProductionRule } from "./mark-encoding.ts";
 
 const projectionSchema = Schema.Struct({
@@ -21,6 +19,7 @@ const projectionSchema = Schema.Struct({
 });
 
 const compiledMarkSchema = Schema.Struct({
+  axes: Schema.optional(Schema.Array(Schema.Unknown)),
   data: Schema.optional(Schema.Array(dataSetSchema)),
   encode: Schema.optional(
     Schema.Struct({
@@ -59,12 +58,13 @@ const compiledMarkSchema = Schema.Struct({
 
 type CompiledMark = typeof compiledMarkSchema.Type;
 
+export interface RealizedPieMark {
+  readonly blocked: boolean;
+  readonly sliceCount: number | null;
+}
+
 export interface CompiledTargets {
-  readonly arcMarks: {
-    readonly blocked: boolean;
-    readonly local: boolean;
-    readonly dataName: string;
-  }[];
+  readonly pieMarks: RealizedPieMark[];
   readonly bars: {
     readonly axis: "x" | "y";
     readonly blocked: boolean;
@@ -81,7 +81,7 @@ export interface CompiledTargets {
 export interface InheritedContext {
   readonly raw: boolean;
   readonly localScales: ReadonlySet<string>;
-  readonly localData: ReadonlySet<string>;
+  readonly scenes: readonly (Scene | undefined)[];
   readonly lineage: DatasetLineage;
   readonly defaultProjection: string | null;
   readonly projections: ReadonlyMap<string, string | null>;
@@ -99,7 +99,7 @@ const hasStyle = (style: CompiledMark["style"], name: string) =>
   Predicate.isString(style) ? style === name : (style?.includes(name) ?? false);
 
 const firstEndpoint = (rule: ProductionRule | undefined) => {
-  const [first] = toRuleArray(rule);
+  const [first] = array(rule);
 
   return first;
 };
@@ -161,9 +161,7 @@ const inspectBarMark = (
 
   if (
     endpoints.some((rule) =>
-      toRuleArray(rule).some((entry) =>
-        bins.has(extractFieldName(entry.field) ?? "")
-      )
+      array(rule).some((entry) => bins.has(extractFieldName(entry.field) ?? ""))
     )
   ) {
     return;
@@ -251,7 +249,7 @@ const inspectFill = (
   ctx: InheritedContext,
   targets: CompiledTargets
 ) => {
-  const opacity = [update?.fillOpacity, update?.opacity].flatMap(toRuleArray);
+  const opacity = [update?.fillOpacity, update?.opacity].flatMap(array);
 
   if (
     opacity.some(
@@ -261,7 +259,7 @@ const inspectFill = (
     targets.hasQuantitativeChoropleth = true;
   }
 
-  for (const fillEntry of [...toRuleArray(update?.fill), ...opacity]) {
+  for (const fillEntry of [...array(update?.fill), ...opacity]) {
     if (fillEntry.scale === undefined) {
       continue;
     }
@@ -318,17 +316,56 @@ const inspectArc = (
     (!ctx.raw ||
       ctx.lineage.pieDatasets.has(mark.from.data) ||
       [update.startAngle, update.endAngle].some((rule) =>
-        toRuleArray(rule).some(
+        array(rule).some(
           (entry) => entry.field !== undefined || entry.signal !== undefined
         )
       ))
   ) {
-    targets.arcMarks.push({
-      blocked: ctx.lineage.blockedDatasets.has(mark.from.data),
-      local: ctx.localData.has(mark.from.data),
-      dataName: mark.from.data,
+    if (ctx.lineage.blockedDatasets.has(mark.from.data)) {
+      targets.pieMarks.push({ blocked: true, sliceCount: null });
+
+      return;
+    }
+
+    for (const scene of ctx.scenes) {
+      targets.pieMarks.push({
+        blocked: false,
+        sliceCount: scene?.items.length ?? null,
+      });
+    }
+  }
+};
+
+const childScenes = (
+  ctx: InheritedContext,
+  mark: CompiledMark,
+  index: number
+) => {
+  const scenes: (Scene | undefined)[] = [];
+
+  if (mark.type !== "group" && mark.type !== "arc") {
+    return scenes;
+  }
+
+  for (const group of ctx.scenes) {
+    if (!group) {
+      scenes.push(undefined);
+      continue;
+    }
+
+    sceneVisit(group, (panel) => {
+      if ("items" in panel && !("marktype" in panel)) {
+        const child = panel.items[index];
+        scenes.push(
+          child?.marktype === mark.type && child?.name === mark.name
+            ? child
+            : undefined
+        );
+      }
     });
   }
+
+  return scenes;
 };
 
 const groupProjections = (mark: CompiledMark, inherited: InheritedContext) => {
@@ -347,11 +384,11 @@ const groupProjections = (mark: CompiledMark, inherited: InheritedContext) => {
 
 /** Walks compiled Vega mark groups to classify magnitude bars, pie arcs, choropleths, and time-series marks. */
 export const collectCompiledTargets = (
-  rawMarks: readonly unknown[],
+  { marks = [], axes = [] }: Pick<CompiledMark, "marks" | "axes">,
   inherited: InheritedContext,
   targets: CompiledTargets
 ) => {
-  for (const rawMark of rawMarks) {
+  for (const [index, rawMark] of marks.entries()) {
     if (!Schema.is(compiledMarkSchema)(rawMark)) {
       if (
         Predicate.isObject(rawMark) &&
@@ -399,10 +436,8 @@ export const collectCompiledTargets = (
         ...inherited.localScales,
         ...(rawMark.scales ?? []).map((scale) => scale.name),
       ]),
-      localData: new Set([
-        ...inherited.localData,
-        ...(groupDatasets ?? []).map((dataset) => dataset.name),
-      ]),
+      // Upstream: https://github.com/vega/vega/blob/main/packages/vega-parser/src/parsers/scope.js
+      scenes: childScenes(inherited, rawMark, axes.length + index),
       lineage,
       projections,
       origins,
@@ -419,7 +454,7 @@ export const collectCompiledTargets = (
     inspectArc(mark, update, ctx, targets);
 
     if (rawMark.marks !== undefined) {
-      collectCompiledTargets(rawMark.marks, ctx, targets);
+      collectCompiledTargets(rawMark, ctx, targets);
     }
   }
 };

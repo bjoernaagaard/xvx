@@ -47,6 +47,7 @@ interface Dataflow {
 }
 
 // Gap: Vega's View declarations omit inherited Dataflow.add and Dataflow.parse.
+// Upstream: https://github.com/vega/vega/blob/main/packages/vega-typings/types/runtime/index.d.ts
 const hasDataflow = (view: View): view is View & Dataflow =>
   "add" in view &&
   Predicate.isFunction(view.add) &&

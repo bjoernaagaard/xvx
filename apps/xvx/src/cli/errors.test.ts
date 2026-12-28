@@ -113,6 +113,7 @@ beforeAll(async () => {
       "broken.json",
       "missing.json",
       "predicate.vl.json",
+      "invalid.json",
       "--format",
       "sarif",
     ],
@@ -170,9 +171,12 @@ describe("xvx check input failures", () => {
   });
 
   test("omits the original input from Vega-Lite invalid specification errors", () => {
-    expect(stderr).toContain(
-      "invalid.json: Spec lint failed during compile: Invalid specification"
-    );
+    const failure =
+      "invalid.json: Spec lint failed during compile: Invalid specification. Expected a mark or composition.";
+
+    expect(stderr).toContain(failure);
+    expect(sarifStderr).toContain(failure);
+    expect(sarifStdout).toContain(failure);
     expect(stderr).not.toContain("private input");
   });
 
@@ -185,7 +189,7 @@ describe("xvx check input failures", () => {
 
     const invocation = log.runs[0]?.invocations[0];
     expect(invocation?.executionSuccessful).toBe(false);
-    expect(invocation?.toolExecutionNotifications).toHaveLength(3);
+    expect(invocation?.toolExecutionNotifications).toHaveLength(4);
     expect(
       invocation?.toolExecutionNotifications.some((item) =>
         item.message.text.includes("missing.json")

@@ -59,39 +59,50 @@ describe("offline Vega", () => {
 
       const table = {
         name: "t",
-        values: Array.from({ length: 6 }, (_, x) => ({ x })),
+        values: Array.from({ length: 7 }, (_, x) => ({ x })),
       };
 
-      const grouped = yield* inspect({
-        scales: [scale],
-        data: [table],
-        marks: [
-          {
-            type: "group",
-            scales: [{ ...scale, range: "width", domain: [0, 1] }],
-            data: [{ name: "t", values: [{ x: 1 }] }],
-            marks: [
-              {
-                type: "rect",
-                from: { data: "t" },
-                encode: {
-                  enter: { x: { field: "x", scale: "size" }, x2: { value: 0 } },
+      const grouped = (count: number) =>
+        inspect({
+          scales: [scale],
+          axes: [{ scale: "size", orient: "left" }],
+          data: [table],
+          marks: [
+            {
+              type: "group",
+              scales: [{ ...scale, range: "width", domain: [0, 1] }],
+              axes: [{ scale: "size", orient: "bottom" }],
+              data: [{ name: "t", values: table.values.slice(0, count) }],
+              marks: [
+                {
+                  type: "rect",
+                  from: { data: "t" },
+                  encode: {
+                    enter: {
+                      x: { field: "x", scale: "size" },
+                      x2: { value: 0 },
+                    },
+                  },
                 },
-              },
-              {
-                type: "arc",
-                from: { data: "t" },
-                encode: { enter: { endAngle: { field: "x" } } },
-              },
-            ],
-          },
-        ],
-      });
+                {
+                  type: "arc",
+                  from: { data: "t" },
+                  encode: { enter: { endAngle: { field: "x" } } },
+                },
+              ],
+            },
+          ],
+        });
 
-      expect(grouped).toMatchObject([
+      expect(yield* grouped(3)).toMatchObject([
         { ruleId: "chart/bar-zero-baseline", outcome: "cantTell" },
-        { ruleId: "chart/no-pie-high-cardinality", outcome: "cantTell" },
       ]);
+      const many = yield* grouped(7);
+      expect(many).toMatchObject([
+        { ruleId: "chart/bar-zero-baseline", outcome: "cantTell" },
+        { ruleId: "chart/no-pie-high-cardinality", outcome: "failed" },
+      ]);
+      expect(many[1]?.message).toContain("7 slices");
     })
   );
 
@@ -440,7 +451,10 @@ describe("offline limits", () => {
           { mark: "point", transform: [{ filter: { field: secret } }] },
           "Invalid field predicate",
         ],
-        [{ title: secret }, "Invalid specification"],
+        [
+          { title: secret },
+          "Invalid specification. Expected a mark or composition.",
+        ],
         [
           {
             mark: "point",

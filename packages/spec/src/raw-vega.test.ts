@@ -309,7 +309,7 @@ describe("offline Vega", () => {
               {
                 ...rainbow,
                 name: "other",
-                range: { scheme: { name: "turbo" } },
+                range: { scheme: "turbo" },
               },
             ],
           },
@@ -319,10 +319,22 @@ describe("offline Vega", () => {
       expect(results.map((d) => d.location.path)).toEqual([
         "scales.0.range.scheme",
         "marks.0.scales.0",
-        "marks.0.scales.1.range.scheme.name",
+        "marks.0.scales.1.range.scheme",
       ]);
       expect(results[1]?.ruleId).toBe("color/palette-cvd-distinguishable");
       expect(results[2]?.location.line).toBeGreaterThan(1);
+      expect(results[2]?.ruleId).toBe("color/no-rainbow-palette");
+
+      const invalid = yield* Effect.flip(
+        inspect({
+          scales: [{ ...rainbow, range: { scheme: { name: "turbo" } } }],
+        })
+      );
+
+      expect(invalid).toMatchObject({
+        stage: "spectral",
+        cause: "Invalid Vega specification",
+      });
 
       const safe = yield* inspect({
         data: [{ name: "table", values: [{ scales: [rainbow, unsafe] }] }],
@@ -333,7 +345,7 @@ describe("offline Vega", () => {
             name: "okabe",
             range: ["#0072b2", "#e69f00", "#009e73"],
           },
-          { ...rainbow, range: { scheme: { name: "viridis" } } },
+          { ...rainbow, range: { scheme: "viridis" } },
         ],
       });
 

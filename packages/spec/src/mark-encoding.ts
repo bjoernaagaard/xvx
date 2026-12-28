@@ -1,5 +1,6 @@
 import { isTransparentColor } from "@xvx/core";
 import { Schema, Predicate } from "effect";
+import { array } from "vega";
 
 export const endpointObjectSchema = Schema.Struct({
   field: Schema.optional(
@@ -35,18 +36,6 @@ export const channelsSchema = Schema.Struct({
 export type EndpointObject = typeof endpointObjectSchema.Type;
 
 export type ProductionRule = typeof productionRuleSchema.Type;
-
-export const toRuleArray = (rule: ProductionRule | undefined) => {
-  if (rule === undefined) {
-    return [] satisfies readonly EndpointObject[];
-  }
-
-  if (Schema.is(endpointObjectSchema)(rule)) {
-    return [rule] satisfies readonly EndpointObject[];
-  }
-
-  return rule satisfies readonly EndpointObject[];
-};
 
 const hasDataEncoding = (rules: readonly EndpointObject[]) =>
   rules.some(
@@ -85,10 +74,10 @@ const isTransparentFill = (
 export const hasGeoAreaEncoding = (
   update: typeof channelsSchema.Type | undefined
 ) => {
-  const fillRules = toRuleArray(update?.fill);
-  const fillOpacityRules = toRuleArray(update?.fillOpacity);
-  const opacityRules = toRuleArray(update?.opacity);
-  const strokeRules = toRuleArray(update?.stroke);
+  const fillRules = array(update?.fill);
+  const fillOpacityRules = array(update?.fillOpacity);
+  const opacityRules = array(update?.opacity);
+  const strokeRules = array(update?.stroke);
 
   return (
     !isTransparentFill(fillRules, fillOpacityRules, strokeRules) &&
