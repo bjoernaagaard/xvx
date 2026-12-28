@@ -29,7 +29,7 @@ XVX does bound or reject the known expansive constructs before or during evaluat
 
 | Construct | Limit |
 | --- | --- |
-| Runtime operators, `sequence` transform values, and parsed input rows, including rows in JSON-encoded strings | 50,000 together |
+| Runtime operators, `sequence` transform values (resolved from literals or signals, with nonzero step), and parsed input rows, including rows in JSON-encoded strings | 50,000 together |
 | Interpreted expression work, including values from the `sequence` function | 2,000,000 units |
 | One `sequence` function call | 50,000 values, with literal arguments only |
 | `cross` transforms and crossed facets | 2,000,000 combinations in total |
@@ -37,7 +37,7 @@ XVX does bound or reject the known expansive constructs before or during evaluat
 | `bin` | `maxbins` 1 to 50,000, `base` 2 to 1,000, and a finite positive `step` |
 | Scale bin boundaries | 50,000 |
 | `density` and `kde` | Literal `steps`, `minsteps`, and `maxsteps` from 1 to 50,000 |
-| Axis `tickCount` and color scheme counts | 50,000. A signal-valued `tickCount` in raw Vega is rejected |
+| Axis and legend `tickCount`, and color scheme counts | 50,000. Signal-driven tick counts are checked after resolution before tick generation |
 | Explicit palettes in color-vision checks | 128 colors |
 
 XVX rejects these constructs whatever their size:
