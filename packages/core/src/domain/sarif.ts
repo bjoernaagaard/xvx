@@ -16,8 +16,20 @@ const SARIF_VERSION = "2.1.0" as const;
 
 const CELL_FRAGMENT = /#cell=\d+&output=\d+$/u;
 
-const encodeArtifactUri = (uri: string) => {
-  const fragment = CELL_FRAGMENT.exec(uri)?.[0] ?? "";
+const encodeArtifactUri = (uri: string, notebookUris?: ReadonlySet<string>) => {
+  const match = CELL_FRAGMENT.exec(uri);
+  const candidate = match?.[0] ?? "";
+
+  const isNotebookFragment =
+    candidate.length > 0 &&
+    (notebookUris === undefined
+      ? uri
+          .slice(0, uri.length - candidate.length)
+          .toLowerCase()
+          .includes(".ipynb")
+      : notebookUris.has(uri));
+
+  const fragment = isNotebookFragment ? candidate : "";
 
   const path = uri
     .slice(0, uri.length - fragment.length)
@@ -28,9 +40,14 @@ const encodeArtifactUri = (uri: string) => {
   return `${path}${fragment}`;
 };
 
-const toSarifResult = (item: Diagnostic) => {
+const toSarifResult = (
+  item: Diagnostic,
+  notebookUris?: ReadonlySet<string>
+) => {
   const physicalLocation: PhysicalLocation = {
-    artifactLocation: { uri: encodeArtifactUri(item.location.uri) },
+    artifactLocation: {
+      uri: encodeArtifactUri(item.location.uri, notebookUris),
+    },
   };
 
   if (item.location.line !== undefined) {
@@ -99,14 +116,15 @@ const toSarifRule = (id: string) => {
 export const toSarifLog = (
   diagnostics: readonly Diagnostic[],
   toolVersion: string,
-  executionErrors: readonly string[] = []
+  executionErrors: readonly string[] = [],
+  notebookUris?: ReadonlySet<string>
 ) => {
   const uniqueRuleIds = [...new Set(diagnostics.map((item) => item.ruleId))];
 
   const results = diagnostics
     .values()
     .filter((item) => item.outcome === "failed" || item.outcome === "cantTell")
-    .map(toSarifResult)
+    .map((item) => toSarifResult(item, notebookUris))
     .toArray();
 
   const run: Run = {

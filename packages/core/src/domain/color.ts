@@ -4,8 +4,10 @@ import {
   filterDeficiencyDeuter,
   filterDeficiencyProt,
   filterDeficiencyTrit,
+  lrgb,
   parse,
 } from "culori";
+import type { Color as CuloriColor, Rgb } from "culori";
 
 export interface ContrastMetrics {
   readonly apcaLc: number;
@@ -19,10 +21,28 @@ export interface PalettePairIssue {
   readonly deltaE2000: number;
 }
 
+// Upstream: culori multiplies gamma-encoded sRGB instead of linear RGB in filterDeficiency*, so pass lrgb channels through culori's Machado (2009) filters and restore lrgb mode. https://github.com/Evercoder/culori/blob/v4.0.2/src/deficiency.js
+const simulateLinearCvd =
+  (filter: (color: Rgb) => Rgb) => (color: CuloriColor) => {
+    const linear = lrgb(color);
+    const simulated = filter({ ...linear, mode: "rgb" });
+
+    return { ...simulated, mode: "lrgb" as const };
+  };
+
 const DEFICIENCIES = [
-  { filter: filterDeficiencyProt(1), name: "protanopia" as const },
-  { filter: filterDeficiencyDeuter(1), name: "deuteranopia" as const },
-  { filter: filterDeficiencyTrit(1), name: "tritanopia" as const },
+  {
+    filter: simulateLinearCvd(filterDeficiencyProt(1)),
+    name: "protanopia" as const,
+  },
+  {
+    filter: simulateLinearCvd(filterDeficiencyDeuter(1)),
+    name: "deuteranopia" as const,
+  },
+  {
+    filter: simulateLinearCvd(filterDeficiencyTrit(1)),
+    name: "tritanopia" as const,
+  },
 ];
 
 const ciede2000 = differenceCiede2000();

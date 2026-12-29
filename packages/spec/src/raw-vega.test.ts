@@ -58,7 +58,7 @@ const arc = {
   },
 };
 
-const slices = Array.from({ length: 6 }, (_, value) => ({ value }));
+const slices = Array.from({ length: 6 }, (_, index) => ({ value: index + 1 }));
 
 const pieData = {
   name: "table",
@@ -157,6 +157,7 @@ describe("offline Vega", () => {
         ],
         scales: [
           scale,
+          { ...scale, name: "count", domain: [0, 42] },
           { ...scale, type: "log", name: "log" },
           { name: "band", type: "band", range: "width", domain: ["A", "B"] },
         ],
@@ -202,8 +203,8 @@ describe("offline Vega", () => {
               enter: {
                 x: { ...measure, field: "lo" },
                 x2: { ...measure, field: "hi" },
-                y: measure,
-                y2: baseline,
+                y: { field: "value", scale: "count" },
+                y2: { scale: "count", value: 0 },
               },
             },
           },
@@ -231,7 +232,7 @@ describe("offline Vega", () => {
           {
             ...pieData,
             transform: [
-              { type: "filter", expr: "datum.value > 0" },
+              { type: "filter", expr: "datum.value > 1" },
               ...pieData.transform,
             ],
           },

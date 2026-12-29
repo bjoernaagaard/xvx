@@ -20,6 +20,34 @@ export interface TextLookup {
   readonly scope: AuditScope;
 }
 
+export interface RawUnderlayCandidate {
+  readonly clippedUncertain: boolean;
+  readonly effectiveOpacity: number;
+  readonly fill: string;
+  readonly fillOpacity: number;
+  readonly tag: string;
+}
+
+export interface SvgTextTargetRect {
+  readonly bottom: number;
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+}
+
+export interface RawSurfaceInspection {
+  readonly hidden: boolean;
+  readonly samplePoints: readonly (readonly RawUnderlayCandidate[])[];
+}
+
+export interface SurfaceLookup {
+  readonly scope: AuditScope;
+  readonly targets: readonly {
+    readonly elementIndex: number;
+    readonly rect: SvgTextTargetRect;
+  }[];
+}
+
 declare global {
   interface Window {
     readonly axe?: {
@@ -88,7 +116,7 @@ export const createAuditScope = (roots: readonly Element[]) => {
       [getSelector?.(element) ?? element.tagName.toLowerCase()]
         .flat()
         .join(" >>> "),
-    svgTexts: queryAll("svg text"),
+    svgTexts: queryAll("svg text, svg use"),
     svgs: queryAll("svg"),
   } satisfies AuditScope;
 };

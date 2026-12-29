@@ -7,7 +7,12 @@ import type { TopLevelSpec } from "vega-lite";
 
 import { scaleOrigin } from "./bar-channels.ts";
 import { collectCompiledTargets } from "./compiled-marks.ts";
-import type { CompiledTargets, RealizedPieMark } from "./compiled-marks.ts";
+import type {
+  ChoroplethTarget,
+  CompiledTargets,
+  RealizedPieMark,
+  TimeSeriesTarget,
+} from "./compiled-marks.ts";
 import {
   collectBlockedScales,
   dataSetSchema,
@@ -34,18 +39,23 @@ export interface MagnitudeBarCheck {
   readonly axis: "x" | "y";
   readonly blocked: boolean;
   readonly domain: readonly [number, number] | null;
+  readonly markName: string | undefined;
+  readonly markPath: readonly (number | string)[];
   readonly scaleName: string;
+  readonly scalePath: readonly (number | string)[] | undefined;
 }
 
 export interface EvaluatedVegaSpec {
   readonly blockedExternal: boolean;
-  readonly hasUnresolvedProjection: boolean;
-  readonly hasMercatorChoropleth: boolean;
-  readonly hasQuantitativeChoropleth: boolean;
-  readonly hasUnresolvedBarMark: boolean;
+  readonly choropleths: readonly ChoroplethTarget[];
   readonly magnitudeBars: readonly MagnitudeBarCheck[];
   readonly pieMarks: readonly RealizedPieMark[];
-  readonly verticalTimeSeriesMarks: readonly ("area" | "line")[];
+  readonly sourceSpec: Schema.Json;
+  readonly unresolvedBarPaths: readonly {
+    readonly markName: string | undefined;
+    readonly markPath: readonly (number | string)[];
+  }[];
+  readonly verticalTimeSeriesMarks: readonly TimeSeriesTarget[];
 }
 
 interface ScaleWithDomain {
@@ -143,8 +153,72 @@ const evaluationError = (cause: unknown) => {
   });
 };
 
+const buildRootContext = (compiled: Spec, view: View, raw: boolean) => {
+  const scales = new Map<string, string>();
+  const scalePaths = new Map<string, readonly (number | string)[]>();
+
+  for (const [scaleIndex, scale] of (compiled.scales ?? []).entries()) {
+    scales.set(scale.name, scale.type ?? "linear");
+    scalePaths.set(scale.name, ["scales", scaleIndex]);
+  }
+
+  const projections = new Map<string, string | null>();
+  const projectionPaths = new Map<string, readonly (number | string)[]>();
+  const configured = compiled.config?.projection?.type ?? "mercator";
+  const defaultProjection = Predicate.isString(configured) ? configured : null;
+
+  for (const [projIndex, proj] of (compiled.projections ?? []).entries()) {
+    const type = proj.type ?? defaultProjection;
+
+    projections.set(
+      proj.name,
+      Predicate.isString(type) ? type.toLowerCase() : null
+    );
+    projectionPaths.set(proj.name, ["projections", projIndex]);
+  }
+
+  const dataPaths = new Map<string, readonly (number | string)[]>();
+  const parsedRootData: (typeof dataSetSchema.Type)[] = [];
+
+  for (const [dataIndex, entry] of (compiled.data ?? []).entries()) {
+    if (Schema.is(dataSetSchema)(entry)) {
+      dataPaths.set(entry.name, ["data", dataIndex]);
+      parsedRootData.push(entry);
+    }
+  }
+
+  const lineage = extendDatasetLineage(parsedRootData);
+  const emptyPath: readonly (number | string)[] = [];
+
+  return {
+    blockedGroup: false,
+    blockedScales: collectBlockedScales(
+      compiled.scales,
+      lineage.blockedDatasets
+    ),
+    dataPaths,
+    defaultProjection,
+    lineage,
+    localScales: new Set<string>(),
+    origins: new Map(
+      (compiled.scales ?? []).map((scale) => [scale.name, scaleOrigin(scale)])
+    ),
+    path: emptyPath,
+    projectionPaths,
+    projections,
+    raw,
+    scalePaths,
+    scales,
+    scenes: [sceneRoot(view)],
+  };
+};
+
 /** Runs a validated raw or compiled Vega spec with offline loading and interpreted expressions. */
-export const runVega = (compiled: Spec, raw: boolean) =>
+export const runVega = (
+  compiled: Spec,
+  raw: boolean,
+  sourceSpec: Schema.Json = null
+) =>
   Effect.scoped(
     Effect.gen(function* evaluate() {
       let blockedExternal = false;
@@ -205,69 +279,17 @@ export const runVega = (compiled: Spec, raw: boolean) =>
         return yield* error;
       }
 
-      const rootScales = new Map<string, string>();
-
-      for (const scale of compiled.scales ?? []) {
-        rootScales.set(scale.name, scale.type ?? "linear");
-      }
-
-      const rootProjections = new Map<string, string | null>();
-
-      const configured = compiled.config?.projection?.type ?? "mercator";
-
-      const defaultProjection = Predicate.isString(configured)
-        ? configured
-        : null;
-
-      for (const proj of compiled.projections ?? []) {
-        const type = proj.type ?? defaultProjection;
-
-        rootProjections.set(
-          proj.name,
-          Predicate.isString(type) ? type.toLowerCase() : null
-        );
-      }
-
-      const parsedRootData = (compiled.data ?? []).filter((entry) =>
-        Schema.is(dataSetSchema)(entry)
-      );
-
-      const rootLineage = extendDatasetLineage(parsedRootData);
-
-      const rootBlockedScales = collectBlockedScales(
-        compiled.scales,
-        rootLineage.blockedDatasets
-      );
-
       const targets: CompiledTargets = {
-        pieMarks: [],
         bars: [],
-        hasMercatorChoropleth: false,
-        hasUnresolvedProjection: false,
-        hasQuantitativeChoropleth: false,
-        hasUnresolvedBarMark: false,
+        choropleths: [],
+        pieMarks: [],
+        unresolvedBarPaths: [],
         verticalTimeSeriesMarks: [],
       };
 
       collectCompiledTargets(
         compiled,
-        {
-          raw,
-          lineage: rootLineage,
-          scenes: [sceneRoot(view)],
-          blockedGroup: false,
-          localScales: new Set(),
-          defaultProjection,
-          projections: rootProjections,
-          origins: new Map(
-            (compiled.scales ?? []).map((scale) => [
-              scale.name,
-              scaleOrigin(scale),
-            ])
-          ),
-          blockedScales: rootBlockedScales,
-          scales: rootScales,
-        },
+        buildRootContext(compiled, view, raw),
         targets
       );
 
@@ -297,7 +319,10 @@ export const runVega = (compiled: Spec, raw: boolean) =>
               axis: target.axis,
               blocked: target.blocked,
               domain,
+              markName: target.markName,
+              markPath: target.markPath,
               scaleName: target.scaleName,
+              scalePath: target.scalePath,
             } satisfies MagnitudeBarCheck;
           })
         )
@@ -305,12 +330,12 @@ export const runVega = (compiled: Spec, raw: boolean) =>
 
       return {
         blockedExternal,
-        hasUnresolvedProjection: targets.hasUnresolvedProjection,
-        hasMercatorChoropleth: targets.hasMercatorChoropleth,
-        hasQuantitativeChoropleth: targets.hasQuantitativeChoropleth,
-        hasUnresolvedBarMark: targets.hasUnresolvedBarMark,
+        choropleths: targets.choropleths,
         magnitudeBars,
         pieMarks: targets.pieMarks,
+        sourceSpec:
+          sourceSpec ?? (Schema.is(Schema.Json)(compiled) ? compiled : null),
+        unresolvedBarPaths: targets.unresolvedBarPaths,
         verticalTimeSeriesMarks: targets.verticalTimeSeriesMarks,
       } satisfies EvaluatedVegaSpec;
     })
@@ -350,5 +375,9 @@ export const evaluateVegaSpec = (source: string) =>
       try: () => compile(topLevelSpec, { logger: logger(None) }).spec,
     });
 
-    return yield* runVega(compiled, false);
+    return yield* runVega(
+      compiled,
+      false,
+      Schema.is(Schema.Json)(topLevelSpec) ? topLevelSpec : null
+    );
   });

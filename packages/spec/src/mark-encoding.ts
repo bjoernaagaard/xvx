@@ -272,3 +272,135 @@ export const partitionPiePanels = (scenes: readonly Scene[]) => {
 
   return { hasSplit: split.size > 0, resolved };
 };
+
+const ANGLE_EPSILON = 1e-12;
+const AREAL_GEOMETRIES = new Set(["MultiPolygon", "Polygon"]);
+
+const arcItemSchema = Schema.Struct({
+  endAngle: Schema.optional(Schema.Finite),
+  fill: Schema.optional(Schema.Json),
+  fillOpacity: Schema.optional(Schema.Finite),
+  opacity: Schema.optional(Schema.Finite),
+  startAngle: Schema.optional(Schema.Finite),
+  stroke: Schema.optional(Schema.Json),
+  strokeOpacity: Schema.optional(Schema.Finite),
+  strokeWidth: Schema.optional(Schema.Finite),
+});
+
+const hasVisibleArcPaint = (item: typeof arcItemSchema.Type) => {
+  const hasFill =
+    (item.fillOpacity ?? 1) > 0 &&
+    (item.fill === undefined ||
+      (Predicate.isString(item.fill) && !isTransparentColor(item.fill)));
+
+  const hasStroke =
+    (item.strokeOpacity ?? 1) > 0 &&
+    (item.strokeWidth ?? 1) > 0 &&
+    Predicate.isString(item.stroke) &&
+    !isTransparentColor(item.stroke);
+
+  return hasFill || hasStroke;
+};
+
+/** Counts realized arc items with a non-zero angular span and visible fill or stroke. */
+export const countVisibleArcSlices = (scene: Scene) =>
+  scene.items.filter(
+    (item) =>
+      Schema.is(arcItemSchema)(item) &&
+      Math.abs((item.endAngle ?? 0) - (item.startAngle ?? 0)) > ANGLE_EPSILON &&
+      (item.opacity ?? 1) > 0 &&
+      hasVisibleArcPaint(item)
+  ).length;
+
+const geoGeometrySchema = Schema.Struct({
+  geometries: Schema.optional(Schema.Array(Schema.Json)),
+  geometry: Schema.optional(Schema.Json),
+  type: Schema.optional(Schema.String),
+});
+
+const collectGeoTypes = (root: Schema.Json, found: Set<string>) => {
+  const stack: Schema.Json[] = [root];
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+
+    if (current === undefined || !Schema.is(geoGeometrySchema)(current)) {
+      continue;
+    }
+
+    if (current.geometry !== undefined) {
+      stack.push(current.geometry);
+      continue;
+    }
+
+    if (
+      current.type === "GeometryCollection" &&
+      current.geometries !== undefined
+    ) {
+      stack.push(...current.geometries);
+      continue;
+    }
+
+    if (
+      current.type !== undefined &&
+      current.type !== "Feature" &&
+      current.type !== "FeatureCollection"
+    ) {
+      found.add(current.type);
+    }
+  }
+};
+
+/** Returns true when realized geoshape items expose only non-areal geometries (points or lines). */
+export const hasOnlyNonArealGeometries = (
+  scenes: readonly (Scene | undefined)[]
+) => {
+  const types = new Set<string>();
+
+  for (const scene of scenes) {
+    for (const item of scene?.items ?? []) {
+      if ("datum" in item && Schema.is(Schema.Json)(item.datum)) {
+        collectGeoTypes(item.datum, types);
+      }
+    }
+  }
+
+  return (
+    types.size > 0 && ![...types].some((type) => AREAL_GEOMETRIES.has(type))
+  );
+};
+
+const isQuantitativeRule = (
+  rules: readonly EndpointObject[],
+  scales: ReadonlyMap<string, string>,
+  allowUnscaledField: boolean
+) =>
+  rules.some((entry) => {
+    if (entry.scale === undefined) {
+      return allowUnscaledField && entry.field !== undefined;
+    }
+
+    const scaleType = scales.get(entry.scale) ?? "linear";
+
+    return scaleType !== "ordinal" && scaleType !== "band";
+  });
+
+/** Identifies whether a choropleth fill or opacity encoding uses a quantitative scale and which channel carries it. */
+export const classifyQuantitativeFill = (
+  update: typeof channelsSchema.Type | undefined,
+  scales: ReadonlyMap<string, string>
+) => {
+  if (isQuantitativeRule(array(update?.fill), scales, false)) {
+    return { channel: "color" as const, quantitative: true };
+  }
+
+  if (isQuantitativeRule(array(update?.fillOpacity), scales, true)) {
+    return { channel: "fillOpacity" as const, quantitative: true };
+  }
+
+  if (isQuantitativeRule(array(update?.opacity), scales, true)) {
+    return { channel: "opacity" as const, quantitative: true };
+  }
+
+  return { channel: "color" as const, quantitative: false };
+};

@@ -150,6 +150,75 @@ describe("lintRenderedPage caller window.axe", () => {
   );
 
   effectTest(
+    "restores writable or absent child-frame window.axe and emits cantTell for locked child frames during Page audits",
+    Effect.gen(function* checkPageChildFrames() {
+      const childBody = `<button></button>`;
+
+      const writablePage = yield* openPage(
+        `${iframe("writable", childBody)}${iframe("empty", childBody)}`
+      );
+
+      const writable = yield* getFrame(writablePage, "writable");
+      const empty = yield* getFrame(writablePage, "empty");
+
+      yield* Effect.promise(async () => {
+        await writablePage.evaluate(
+          `window.original = { owner: "parent" }; window.axe = window.original;`
+        );
+        await writable.evaluate(
+          `window.original = { owner: "child" }; window.axe = window.original;`
+        );
+      });
+
+      const writableDiagnostics = yield* audit(writablePage);
+      expect(
+        writableDiagnostics.some((item) => item.ruleId === "a11y/button-name")
+      ).toBe(true);
+      expect(
+        yield* Effect.promise(
+          async () =>
+            await writablePage.evaluate("window.axe === window.original")
+        )
+      ).toBe(true);
+      expect(
+        yield* Effect.promise(
+          async () => await writable.evaluate("window.axe === window.original")
+        )
+      ).toBe(true);
+      expect(
+        yield* Effect.promise(
+          async () => await empty.evaluate('"axe" in window')
+        )
+      ).toBe(false);
+
+      const lockedPage = yield* openPage(iframe("locked", childBody));
+      const lockedChild = yield* getFrame(lockedPage, "locked");
+
+      yield* Effect.promise(async () => {
+        await lockedChild.evaluate(
+          `window.original = { owner: "locked" }; Object.defineProperty(window, "axe", { value: window.original });`
+        );
+      });
+
+      const lockedDiagnostics = yield* audit(lockedPage);
+      expect(
+        lockedDiagnostics.some(
+          (item) =>
+            item.ruleId === "a11y/frame-tested" &&
+            item.outcome === "cantTell" &&
+            item.location.selector === "#locked"
+        )
+      ).toBe(true);
+      expect(
+        yield* Effect.promise(
+          async () =>
+            await lockedChild.evaluate("window.axe === window.original")
+        )
+      ).toBe(true);
+    })
+  );
+
+  effectTest(
     "restores window.axe when a stalled audit times out and leaves it alone once the page resumes",
     Effect.gen(function* checkStalled() {
       const openStalled = Effect.gen(function* openStalledPage() {

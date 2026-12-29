@@ -86,16 +86,21 @@ const baseline = (
   ctx: InheritedContext,
   scale: string
 ) => {
+  if (anchor.scale !== undefined) {
+    if (anchor.value === 0) {
+      return true;
+    }
+
+    return ctx.raw ? null : false;
+  }
+
   if (!ctx.raw) {
     return (
       anchor.signal !== undefined ||
       anchor.value !== undefined ||
-      anchor.group !== undefined
+      anchor.group !== undefined ||
+      Predicate.isObject(anchor.field)
     );
-  }
-
-  if (anchor.scale !== undefined) {
-    return anchor.value === 0 ? true : null;
   }
 
   return plotEdge(anchor, ctx.origins.get(scale));
@@ -156,17 +161,52 @@ const ambiguous = (
   );
 };
 
-/** Distinguishes inapplicable intervals (false) from ambiguous magnitude encodings (null). */
+const usesBinField = (
+  rule: ProductionRule | undefined,
+  bins: ReadonlySet<string>
+) =>
+  array(rule).some(
+    (entry) => Predicate.isString(entry.field) && bins.has(entry.field)
+  );
+
+const resolveMeasureAnchor = (
+  first: EndpointObject,
+  second: EndpointObject,
+  ctx: InheritedContext
+) => {
+  const [measure, anchor] = Predicate.isString(first.field)
+    ? [first, second]
+    : [second, first];
+
+  const { field, scale } = measure;
+
+  if (
+    !Predicate.isString(field) ||
+    !isMagnitude(ctx, scale) ||
+    (anchor.scale !== undefined && anchor.scale !== scale)
+  ) {
+    return null;
+  }
+
+  return { anchor, field, scale };
+};
+
+/** Distinguishes inapplicable intervals and binned axes (false) from ambiguous magnitude encodings (null). */
 export const barScale = (
   update: typeof channelsSchema.Type,
   axis: "x" | "y",
   ctx: InheritedContext,
+  bins: ReadonlySet<string>,
   stacks: ReadonlySet<string>,
   dataName: string
 ) => {
   const first = update[axis];
   const second = axis === "y" ? update.y2 : update.x2;
   const length = axis === "y" ? update.height : update.width;
+
+  if (usesBinField(first, bins) || usesBinField(second, bins)) {
+    return false;
+  }
 
   if (
     !Schema.is(endpointObjectSchema)(first) ||
@@ -179,19 +219,13 @@ export const barScale = (
     return null;
   }
 
-  const [measure, anchor] = Predicate.isString(first.field)
-    ? [first, second]
-    : [second, first];
+  const pair = resolveMeasureAnchor(first, second, ctx);
 
-  const { scale, field } = measure;
-
-  if (
-    !Predicate.isString(field) ||
-    !isMagnitude(ctx, scale) ||
-    (anchor.scale !== undefined && anchor.scale !== scale)
-  ) {
+  if (pair === null) {
     return false;
   }
+
+  const { anchor, field, scale } = pair;
 
   if (Predicate.isString(anchor.field)) {
     if (ctx.lineage.dynamicStacks.has(dataName)) {

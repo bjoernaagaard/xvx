@@ -45,11 +45,32 @@ describe("core perceptual, geometric, schema, and SARIF checks", () => {
     expect(high?.apcaLc).toBeGreaterThan(low?.apcaLc ?? 0);
   });
 
-  test("flags red-green confusion under deuteranopia while passing Okabe-Ito and ignoring invalid tokens", () => {
+  test("flags red-green confusion and linear-light CVD collisions while passing Okabe-Ito and ignoring invalid tokens", () => {
     const redGreen = findIndistinguishablePalettePairs(["#cc3311", "#228833"]);
     expect(redGreen.some((item) => item.deficiency === "deuteranopia")).toBe(
       true
     );
+
+    const linearMissed = findIndistinguishablePalettePairs([
+      "#609060",
+      "#c03060",
+    ]);
+
+    expect(
+      linearMissed.some(
+        (item) =>
+          item.deficiency === "deuteranopia" &&
+          item.deltaE2000 > 6.5 &&
+          item.deltaE2000 < 6.7
+      )
+    ).toBe(true);
+
+    const linearDistinct = findIndistinguishablePalettePairs([
+      "#303060",
+      "#c03060",
+    ]);
+
+    expect(linearDistinct).toHaveLength(0);
 
     const okabeIto = findIndistinguishablePalettePairs(["#0072b2", "#e69f00"]);
     expect(okabeIto).toHaveLength(0);
@@ -156,6 +177,9 @@ describe("core perceptual, geometric, schema, and SARIF checks", () => {
     );
     expect(encodeUri("a.ipynb#cell=0&output=0#cell=1&output=2")).toBe(
       "a.ipynb%23cell%3D0%26output%3D0#cell=1&output=2"
+    );
+    expect(encodeUri("draft#cell=0&output=5")).toBe(
+      "draft%23cell%3D0%26output%3D5"
     );
   });
 });

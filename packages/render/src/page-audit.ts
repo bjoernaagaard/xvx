@@ -3,10 +3,17 @@ import type { Diagnostic } from "@xvx/core";
 import axe from "axe-core";
 import type { AxeResults, NodeResult, RunOptions } from "axe-core";
 import { Duration, Effect } from "effect";
-import type { Frame, JSHandle, Page } from "playwright";
+import type { Frame, Page } from "playwright";
 
 import { resolveAuditRoots } from "./audit-roots.ts";
 import { checkUninspectableFigures } from "./figure-checks.ts";
+import {
+  detachTargetFrames,
+  findLockedChildSelectors,
+  hasRenderedOwners,
+  lockedChildDiagnostics,
+  restoreFrameAxe,
+} from "./frame-axe.ts";
 import { inspectRenderedDom } from "./inspect-dom.ts";
 import {
   checkNumericTableCells,
@@ -18,7 +25,6 @@ import { RenderLintError } from "./render-error.ts";
 
 const SVG_TEXT_TAG = /^<text[\s>]/iu;
 const RENDER_TIMEOUT = Duration.seconds(15);
-const RESTORE_TIMEOUT = Duration.seconds(1);
 
 // Upstream: axe-core adds a window "message" listener on every injection and removes it only when frameMessenger is replaced; both run modes used here exchange no frame messages, so replace the messenger at once. https://github.com/dequelabs/axe-core/blob/v4.14.1/lib/core/utils/respondable.js
 const AXE_SOURCE = `${axe.source}\n;window.axe.configure({ branding: { application: "playwright" }, rules: [{ id: "svg-img-alt", selector: "svg:not([aria-hidden=true]):not([role=presentation]):not([role=none]):not(button svg):not(a svg):not([role=img] svg):not([role=graphics-document] svg)" }] });\n;window.axe.frameMessenger({ open: () => undefined, post: () => false });`;
@@ -55,29 +61,6 @@ const canRunScripts = () => {
   target.dispatchEvent(new Event("xvx"));
 
   return isHandled;
-};
-
-// Gap: a frame keeps its last viewport size after its iframe is hidden or collapsed, so only the owner elements up to the page show whether it is rendered. https://playwright.dev/docs/api/class-frame#frame-frame-element
-const hasRenderedOwners = async (frame: Frame): Promise<boolean> => {
-  const parent = frame.parentFrame();
-
-  if (parent === null) {
-    return true;
-  }
-
-  const owner = await frame.frameElement();
-
-  try {
-    const box = await owner.boundingBox();
-
-    if (box === null || box.width <= 0 || box.height <= 0) {
-      return false;
-    }
-  } finally {
-    await owner.dispose();
-  }
-
-  return await hasRenderedOwners(parent);
 };
 
 const assertFrameRendered = async (frame: Frame) => {
@@ -148,40 +131,6 @@ const runPageAxe = async (page: Page, rootSelector?: string) => {
   ).analyze();
 };
 
-const detachCallerAxe = () => {
-  const descriptor = Object.getOwnPropertyDescriptor(window, "axe");
-
-  const value: unknown =
-    descriptor?.configurable === false ? window.axe : undefined;
-
-  const deleted = Reflect.deleteProperty(window, "axe");
-  let isLocked = false;
-
-  if (!deleted) {
-    const probe = {};
-    isLocked = !Reflect.set(window, "axe", probe) || window.axe !== probe;
-
-    if (!isLocked) {
-      Reflect.set(window, "axe", undefined);
-    }
-  }
-
-  return { descriptor, isLocked, value };
-};
-
-const restoreCallerAxe = ({
-  descriptor,
-  value,
-}: ReturnType<typeof detachCallerAxe>) => {
-  Reflect.deleteProperty(window, "axe");
-
-  if (descriptor?.configurable === true) {
-    Object.defineProperty(window, "axe", descriptor);
-  } else if (descriptor !== undefined) {
-    Reflect.set(window, "axe", value);
-  }
-};
-
 const attempt = <Value>(
   stage: RenderLintError["stage"],
   run: (signal: AbortSignal) => Promise<Value>
@@ -193,24 +142,6 @@ const attempt = <Value>(
         : new RenderLintError({ cause, stage }),
     try: run,
   });
-
-const restoreAxe = (
-  frame: Frame,
-  detaching: Promise<JSHandle<ReturnType<typeof detachCallerAxe>>>
-) =>
-  attempt("axe", async () => {
-    const callerAxe = await detaching;
-
-    try {
-      await frame.evaluate(restoreCallerAxe, callerAxe);
-    } finally {
-      await callerAxe.dispose();
-    }
-  }).pipe(
-    Effect.interruptible,
-    Effect.timeoutOption(RESTORE_TIMEOUT),
-    Effect.ignore
-  );
 
 const auditTarget = (target: Page | Frame, rootSelector?: string) =>
   Effect.gen(function* auditFrame() {
@@ -226,18 +157,32 @@ const auditTarget = (target: Page | Frame, rootSelector?: string) =>
       }
     });
 
-    // WARNING: acquisition is uninterruptible, so it only starts the detachment; awaiting it here would let a wedged frame block the timeout.
-    const detaching = yield* Effect.acquireRelease(
-      Effect.sync(() => ({
-        callerAxe: frame.evaluateHandle(detachCallerAxe),
-      })),
-      ({ callerAxe }) => restoreAxe(frame, callerAxe)
+    // WARNING: acquisition is uninterruptible, so it only starts detachment; awaiting here would let a wedged frame block the timeout.
+    const detached = yield* Effect.acquireRelease(
+      Effect.sync(() => detachTargetFrames(page, frame)),
+      ({ children, main }) =>
+        Effect.forEach([main, ...children], restoreFrameAxe, {
+          concurrency: "unbounded",
+          discard: true,
+        })
     );
 
-    const axeResults = yield* attempt("axe", async (signal) => {
-      const callerAxe = await detaching.callerAxe;
+    const lockedChildren =
+      page === null
+        ? []
+        : yield* findLockedChildSelectors(
+            detached.children,
+            frame,
+            rootSelector
+          );
 
-      if (await callerAxe.evaluate(({ isLocked }) => isLocked)) {
+    const axeResults = yield* attempt("axe", async (signal) => {
+      const callerAxe = await detached.main.handle;
+
+      if (
+        callerAxe !== null &&
+        (await callerAxe.evaluate(({ isLocked }) => isLocked))
+      ) {
         throw new RenderLintError({
           cause:
             "window.axe is locked by the page and cannot be replaced for the audit",
@@ -257,7 +202,7 @@ const auditTarget = (target: Page | Frame, rootSelector?: string) =>
       async (signal) => await inspectRenderedDom(frame, signal, rootSelector)
     );
 
-    return { axeResults, extracted };
+    return { axeResults, extracted, lockedChildren };
   }).pipe(Effect.scoped);
 
 const formatAxeTarget = (target: NodeResult["target"]) =>
@@ -328,13 +273,7 @@ const toAxeDiagnostics = (axeResults: AxeResults, uri: string) => {
 /**
  * Audits the current state of a caller-owned Playwright `Page` or `Frame` with axe-core plus the XVX geometry, contrast, typography, table, and layout checks.
  *
- * The target is never navigated, resized, re-routed, or closed, and any `window.axe` already on the audited frame (the main frame of a `Page`) is restored afterwards, including on a timeout; a locked one that cannot be replaced fails with `RenderLintError`. Settle fonts, data, and animations first, and do not audit one target concurrently.
- *
- * With `rootSelector`, only content inside the matching elements is reported; ancestors are still read to resolve text backgrounds. The selector matches light DOM elements only; open shadow roots inside them are audited, closed ones cannot be. An empty, invalid, or unmatched selector fails with `RenderLintError`.
- *
- * A `Frame` is audited inside its own document, whatever its origin or nesting depth. Its parent and siblings are ignored, and selectors are relative to that document. Frames nested in it are not entered: each one in scope that is exposed to axe-core is reported as a `cantTell` `a11y/frame-tested` notice, so audit it separately. Nested frames hidden from assistive technology, such as with `aria-hidden="true"`, are skipped without a notice. A frame that is detached, has no rendered size (its own iframe or one around it is hidden or collapsed), or is sandboxed without `allow-scripts` fails with `RenderLintError`.
- *
- * On a `Page`, axe-core also covers child frames, but the XVX checks read only the main frame. Blank pages and pages with a strict CSP are supported. axe-core runs in legacy mode on pages without child frames. Pages with frames need axe-core's cross-frame mode, which briefly opens a blank page in the same context, so they must come from `browser.newContext()` rather than `browser.newPage()`.
+ * The target is never navigated, resized, re-routed, or closed, and any `window.axe` already on the audited frame (and writable child frames of a `Page`) is restored afterwards, including on a timeout; a locked one on the audited target fails with `RenderLintError`, while a locked child frame during a `Page` audit emits an `a11y/frame-tested` `cantTell` notice.
  */
 export const lintRenderedPage = (
   target: Page | Frame,
@@ -342,17 +281,17 @@ export const lintRenderedPage = (
 ) =>
   auditTarget(target, rootSelector).pipe(
     boundRenderTime,
-    Effect.map(
-      ({ axeResults, extracted }) =>
-        [
-          ...toAxeDiagnostics(axeResults, uri),
-          ...checkOverlaps(extracted.boxes, uri),
-          ...checkSvgText(extracted.svgTexts, uri),
-          ...checkNumericTableCells(extracted.tableCells, uri),
-          ...extracted.overflow.flatMap((metrics) =>
-            checkOverflow(metrics, uri)
-          ),
-          ...checkUninspectableFigures(extracted.uninspectableFigures, uri),
-        ] satisfies readonly Diagnostic[]
-    )
+    Effect.map(({ axeResults, extracted, lockedChildren }) => {
+      const axeItems = toAxeDiagnostics(axeResults, uri);
+
+      return [
+        ...axeItems,
+        ...lockedChildDiagnostics(lockedChildren, axeItems, uri),
+        ...checkOverlaps(extracted.boxes, uri),
+        ...checkSvgText(extracted.svgTexts, uri),
+        ...checkNumericTableCells(extracted.tableCells, uri),
+        ...extracted.overflow.flatMap((metrics) => checkOverflow(metrics, uri)),
+        ...checkUninspectableFigures(extracted.uninspectableFigures, uri),
+      ] satisfies readonly Diagnostic[];
+    })
   ) satisfies Effect.Effect<readonly Diagnostic[], RenderLintError>;

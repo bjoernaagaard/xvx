@@ -38,6 +38,9 @@ let exitCode: number;
 let sarifStdout: string;
 let sarifStderr: string;
 let sarifExitCode: number;
+let singleSarifStdout: string;
+let singleSarifExitCode: number;
+let literalFragmentSarif: string;
 
 beforeAll(async () => {
   fixtureDir = await mkdtemp(path.join(tmpdir(), "xvx-cli-errors-"));
@@ -125,15 +128,59 @@ beforeAll(async () => {
     }
   );
 
-  [stdout, stderr, exitCode, sarifStdout, sarifStderr, sarifExitCode] =
-    await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-      new Response(sarifChild.stdout).text(),
-      new Response(sarifChild.stderr).text(),
-      sarifChild.exited,
-    ]);
+  const singleSarifChild = Bun.spawn(
+    ["bun", entry, "check", "broken.json", "--format", "sarif"],
+    {
+      cwd: fixtureDir,
+      stderr: "pipe",
+      stdout: "pipe",
+      timeout: 15_000,
+    }
+  );
+
+  const literalFragmentChild = Bun.spawn(
+    [
+      "bun",
+      entry,
+      "check",
+      "-",
+      "--input-format",
+      "vl.json",
+      "--stdin-filename",
+      "draft#cell=0&output=5",
+      "--format",
+      "sarif",
+    ],
+    {
+      cwd: fixtureDir,
+      stderr: "pipe",
+      stdin: new Blob([JSON.stringify(truncated)]),
+      stdout: "pipe",
+      timeout: 15_000,
+    }
+  );
+
+  [
+    stdout,
+    stderr,
+    exitCode,
+    sarifStdout,
+    sarifStderr,
+    sarifExitCode,
+    singleSarifStdout,
+    singleSarifExitCode,
+    literalFragmentSarif,
+  ] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+    new Response(sarifChild.stdout).text(),
+    new Response(sarifChild.stderr).text(),
+    sarifChild.exited,
+    new Response(singleSarifChild.stdout).text(),
+    singleSarifChild.exited,
+    new Response(literalFragmentChild.stdout).text(),
+  ]);
 }, 30_000);
 
 afterAll(async () => {
@@ -205,5 +252,23 @@ describe("xvx check input failures", () => {
     expect(sarifStdout).toContain(failure);
     expect(sarifStderr).not.toContain("private input");
     expect(sarifStdout).not.toContain("private input");
+  });
+
+  test("emits a SARIF failure log for a single rejected spec and percent-encodes literal #cell stdin filenames", () => {
+    expect(singleSarifExitCode).toBe(3);
+
+    const singleLog = Result.getOrThrow(
+      decodeLenientResult(
+        "cli.sarif.single",
+        sarifFailuresSchema
+      )(singleSarifStdout)
+    );
+
+    expect(singleLog.runs[0]?.invocations[0]?.executionSuccessful).toBe(false);
+    expect(
+      singleLog.runs[0]?.invocations[0]?.toolExecutionNotifications
+    ).toHaveLength(1);
+    expect(literalFragmentSarif).toContain("draft%23cell%3D0%26output%3D5");
+    expect(literalFragmentSarif).not.toContain('"draft#cell=0&output=5"');
   });
 });

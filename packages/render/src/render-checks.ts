@@ -2,6 +2,7 @@ import {
   compositeBackgroundColors,
   findLabelOverlaps,
   formatRuleCitations,
+  getColorAlpha,
   getRuleMetadata,
   measureContrast,
 } from "@xvx/core";
@@ -13,6 +14,7 @@ import type {
   TableCellSample,
 } from "./dom-collect.ts";
 import type { SvgTextSample } from "./inspect-dom.ts";
+import { polygonIntersectionArea } from "./polygon-clip.ts";
 
 const NUMERIC_CELL =
   /^(?:\([+\-−]?(?:[$€£¥])?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?\)|[+\-−]?(?:[$€£¥])?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?)$/u;
@@ -25,39 +27,8 @@ const BOLD_FONT_WEIGHT = 700;
 const MAX_LABEL_ROTATION_DEG = 30;
 const HALO_TOLERANCE_PX = 3;
 const TICK_EDGE_TOLERANCE_PX = 10;
-const MIN_VERTICAL_TICK_CLUSTER = 3;
-const RIGHT_ALIGN_VALUES = new Set(["-webkit-right", "end", "right"]);
-
-// Gap: rbush indexes axis-aligned bounding boxes only, so rotated parallel labels need a 4-corner SAT filter to avoid false positives. https://github.com/mourner/rbush#readme
-const polygonsOverlap = (
-  polyA: readonly (readonly [number, number])[],
-  polyB: readonly (readonly [number, number])[]
-) => {
-  for (const poly of [polyA, polyB]) {
-    for (let i = 0; i < poly.length; i += 1) {
-      const p1 = poly[i];
-      const p2 = poly[(i + 1) % poly.length];
-
-      if (p1 === undefined || p2 === undefined) {
-        continue;
-      }
-
-      const axisX = p2[1] - p1[1];
-      const axisY = p1[0] - p2[0];
-      const projA = polyA.map(([x, y]) => x * axisX + y * axisY);
-      const projB = polyB.map(([x, y]) => x * axisX + y * axisY);
-
-      if (
-        Math.max(...projA) <= Math.min(...projB) ||
-        Math.max(...projB) <= Math.min(...projA)
-      ) {
-        return false;
-      }
-    }
-  }
-
-  return true;
-};
+const MAX_TICK_NEIGHBOR_GAP_PX = 100;
+const MIN_OVERLAP_AREA_PX = 4;
 
 const toPolygon = (box: RotatedLabelBox) =>
   box.corners ??
@@ -75,7 +46,7 @@ const isCoincidentHaloBox = (a: LabelBox, b: LabelBox) =>
   Math.abs(a.maxX - b.maxX) <= HALO_TOLERANCE_PX &&
   Math.abs(a.maxY - b.maxY) <= HALO_TOLERANCE_PX;
 
-/** Detects colliding rendered label boxes while excluding coincident text halos and non-intersecting rotated labels. */
+/** Detects colliding rendered label boxes while excluding coincident text halos, intra-element runs, and non-intersecting rotated labels. */
 export const checkOverlaps = (
   boxes: readonly RotatedLabelBox[],
   uri: string
@@ -84,31 +55,47 @@ export const checkOverlaps = (
   const ruleId = "layout/label-overlap";
   const meta = getRuleMetadata(ruleId);
   const diagnostics: Diagnostic[] = [];
+  const reportedPairs = new Set<string>();
 
-  for (const overlap of findLabelOverlaps(boxes)) {
-    if (isCoincidentHaloBox(overlap.a, overlap.b)) {
-      continue;
-    }
-
+  for (const overlap of findLabelOverlaps(boxes, MIN_OVERLAP_AREA_PX)) {
     const fullA = boxById.get(overlap.a.id);
     const fullB = boxById.get(overlap.b.id);
 
+    if (fullA === undefined || fullB === undefined) {
+      continue;
+    }
+
     if (
-      fullA !== undefined &&
-      fullB !== undefined &&
-      (fullA.corners !== undefined || fullB.corners !== undefined) &&
-      !polygonsOverlap(toPolygon(fullA), toPolygon(fullB))
+      fullA.elementKey === fullB.elementKey ||
+      isCoincidentHaloBox(overlap.a, overlap.b)
     ) {
       continue;
     }
+
+    const area =
+      fullA.corners !== undefined || fullB.corners !== undefined
+        ? polygonIntersectionArea(toPolygon(fullA), toPolygon(fullB))
+        : overlap.overlapArea;
+
+    if (area < MIN_OVERLAP_AREA_PX) {
+      continue;
+    }
+
+    const pairKey = `${fullA.selector}\0${fullB.selector}`;
+
+    if (reportedPairs.has(pairKey)) {
+      continue;
+    }
+
+    reportedPairs.add(pairKey);
 
     diagnostics.push({
       citation: formatRuleCitations(ruleId),
       fix:
         meta?.remediation ??
         "Reduce tick density, widen the figure, or abbreviate labels so text does not collide.",
-      location: { selector: `${overlap.a.id} & ${overlap.b.id}`, uri },
-      message: `Labels "${overlap.a.text}" and "${overlap.b.text}" overlap (${Math.round(overlap.overlapArea)}px²).`,
+      location: { selector: `${fullA.selector} & ${fullB.selector}`, uri },
+      message: `Labels "${fullA.labelText}" and "${fullB.labelText}" overlap (${Math.round(area)}px²).`,
       outcome: "failed",
       ruleId,
       severity: meta?.defaultSeverity ?? "error",
@@ -121,68 +108,52 @@ export const checkOverlaps = (
   return diagnostics;
 };
 
+const formatFailingContrast = (ratio: number, threshold: number) => {
+  const two = ratio.toFixed(2);
+
+  if (Number(two) < threshold) {
+    return two;
+  }
+
+  const three = ratio.toFixed(3);
+
+  if (Number(three) < threshold) {
+    return three;
+  }
+
+  return (Math.floor(ratio * 1000) / 1000).toFixed(3);
+};
+
 const isVerticalAxisAngle = (angleDeg: number) =>
   angleDeg >= 85 && angleDeg <= 95;
 
-const checkSvgContrastSample = (sample: SvgTextSample, uri: string) => {
+const contrastNote = (
+  selector: string,
+  uri: string,
+  message: string,
+  fix: string,
+  why: string
+) =>
+  ({
+    citation: formatRuleCitations("perception/svg-text-contrast"),
+    fix,
+    location: { selector, uri },
+    message,
+    outcome: "cantTell",
+    ruleId: "perception/svg-text-contrast",
+    severity: "note",
+    why,
+  }) satisfies Diagnostic;
+
+const buildContrastFailure = (
+  sample: SvgTextSample,
+  background: string,
+  uri: string,
+  wcag21: number,
+  apcaLc: number
+) => {
   const contrastId = "perception/svg-text-contrast";
   const contrastMeta = getRuleMetadata(contrastId);
-
-  if (sample.hasStroke) {
-    return {
-      citation: formatRuleCitations(contrastId),
-      fix: "Verify stroked or haloed SVG text contrast manually against the rendered paint.",
-      location: { selector: sample.id, uri },
-      message: `SVG text "${sample.text}" uses a text stroke/halo whose effective contrast cannot be measured from fill alone.`,
-      outcome: "cantTell",
-      ruleId: contrastId,
-      severity: "note",
-      why:
-        contrastMeta?.expectation ??
-        "Text halos alter effective edge contrast relative to the background.",
-    } satisfies Diagnostic;
-  }
-
-  const background =
-    sample.backgroundLayers === null
-      ? null
-      : compositeBackgroundColors(sample.backgroundLayers);
-
-  if (background === null) {
-    return {
-      citation: formatRuleCitations(contrastId),
-      fix: "Verify SVG text contrast manually over gradients, translucent layers, or embedded images.",
-      location: { selector: sample.id, uri },
-      message: `SVG text "${sample.text}" sits over an unresolved background paint.`,
-      outcome: "cantTell",
-      ruleId: contrastId,
-      severity: "note",
-      why:
-        contrastMeta?.expectation ??
-        "Text contrast cannot be measured reliably against non-uniform or translucent surfaces.",
-    } satisfies Diagnostic;
-  }
-
-  const metrics = measureContrast(
-    sample.fill,
-    background,
-    sample.foregroundOpacity
-  );
-
-  if (metrics === null) {
-    return {
-      citation: formatRuleCitations(contrastId),
-      fix: "Use a standard CSS color for SVG text fill so contrast can be verified.",
-      location: { selector: sample.id, uri },
-      message: `SVG text "${sample.text}" uses non-solid fill "${sample.fill}".`,
-      outcome: "cantTell",
-      ruleId: contrastId,
-      severity: "note",
-      why:
-        contrastMeta?.expectation ??
-        "Text contrast requires resolvable foreground and background colors.",
-    } satisfies Diagnostic;
-  }
 
   const isLargeText =
     sample.fontSizePx >= LARGE_TEXT_PX ||
@@ -193,15 +164,23 @@ const checkSvgContrastSample = (sample: SvgTextSample, uri: string) => {
     ? WCAG_LARGE_TEXT_RATIO
     : WCAG_NORMAL_TEXT_RATIO;
 
-  if (metrics.wcag21 >= threshold) {
+  if (wcag21 >= threshold) {
     return null;
   }
 
+  const effectiveAlpha =
+    (getColorAlpha(sample.fill) ?? 1) * sample.foregroundOpacity;
+
+  const fix =
+    effectiveAlpha < 1
+      ? `Increase the SVG text opacity (currently ${effectiveAlpha.toFixed(2)}) or adjust fill (${sample.fill}) against background (${background}) to reach at least ${threshold}:1 WCAG contrast.`
+      : `Darken or lighten the SVG text fill (${sample.fill}) against background (${background}) to reach at least ${threshold}:1 WCAG contrast.`;
+
   return {
     citation: formatRuleCitations(contrastId),
-    fix: `Darken or lighten the SVG text fill (${sample.fill}) against background (${background}) to reach at least ${threshold}:1 WCAG contrast.`,
+    fix,
     location: { selector: sample.id, uri },
-    message: `SVG text "${sample.text}" has ${metrics.wcag21.toFixed(2)}:1 contrast (minimum ${threshold}:1, APCA Lc ${metrics.apcaLc.toFixed(1)}).`,
+    message: `SVG text "${sample.text}" has ${formatFailingContrast(wcag21, threshold)}:1 contrast (minimum ${threshold}:1, APCA Lc ${apcaLc.toFixed(1)}).`,
     outcome: "failed",
     ruleId: contrastId,
     severity: contrastMeta?.defaultSeverity ?? "error",
@@ -211,38 +190,90 @@ const checkSvgContrastSample = (sample: SvgTextSample, uri: string) => {
   } satisfies Diagnostic;
 };
 
+const checkSvgContrastSample = (sample: SvgTextSample, uri: string) => {
+  const contrastMeta = getRuleMetadata("perception/svg-text-contrast");
+
+  if (sample.hasStroke) {
+    return contrastNote(
+      sample.id,
+      uri,
+      `SVG text "${sample.text}" uses a text stroke/halo whose effective contrast cannot be measured from fill alone.`,
+      "Verify stroked or haloed SVG text contrast manually against the rendered paint.",
+      contrastMeta?.expectation ??
+        "Text halos alter effective edge contrast relative to the background."
+    );
+  }
+
+  const background =
+    sample.backgroundLayers === null
+      ? null
+      : compositeBackgroundColors(sample.backgroundLayers);
+
+  if (background === null) {
+    return contrastNote(
+      sample.id,
+      uri,
+      `SVG text "${sample.text}" sits over an unresolved background paint.`,
+      "Verify SVG text contrast manually over gradients, translucent layers, split surfaces, or embedded images.",
+      contrastMeta?.expectation ??
+        "Text contrast cannot be measured reliably against non-uniform or translucent surfaces."
+    );
+  }
+
+  const metrics = measureContrast(
+    sample.fill,
+    background,
+    sample.foregroundOpacity
+  );
+
+  if (metrics === null) {
+    return contrastNote(
+      sample.id,
+      uri,
+      `SVG text "${sample.text}" uses non-solid fill "${sample.fill}".`,
+      "Use a standard CSS color for SVG text fill so contrast can be verified.",
+      contrastMeta?.expectation ??
+        "Text contrast requires resolvable foreground and background colors."
+    );
+  }
+
+  return buildContrastFailure(
+    sample,
+    background,
+    uri,
+    metrics.wcag21,
+    metrics.apcaLc
+  );
+};
+
 const isPartOfVerticalTickCluster = (
   sample: SvgTextSample,
   samples: readonly SvgTextSample[]
 ) => {
-  if (sample.textAnchor === "middle") {
+  const peers = samples.filter(
+    (other) =>
+      other !== sample &&
+      other.svgKey === sample.svgKey &&
+      isVerticalAxisAngle(other.angleDeg) &&
+      (Math.abs(other.minY - sample.minY) <= TICK_EDGE_TOLERANCE_PX ||
+        Math.abs(other.maxY - sample.maxY) <= TICK_EDGE_TOLERANCE_PX ||
+        Math.abs(other.centerY - sample.centerY) <= TICK_EDGE_TOLERANCE_PX)
+  );
+
+  if (peers.length === 0) {
     return false;
   }
 
-  let alignedMinCount = 0;
-  let alignedMaxCount = 0;
-
-  for (const other of samples) {
-    if (
-      other.svgKey !== sample.svgKey ||
-      other.textAnchor === "middle" ||
-      !isVerticalAxisAngle(other.angleDeg)
-    ) {
-      continue;
-    }
-
-    if (Math.abs(other.minY - sample.minY) <= TICK_EDGE_TOLERANCE_PX) {
-      alignedMinCount += 1;
-    }
-
-    if (Math.abs(other.maxY - sample.maxY) <= TICK_EDGE_TOLERANCE_PX) {
-      alignedMaxCount += 1;
-    }
+  if (
+    sample.inTickGroup ||
+    (sample.signedAngleDeg >= 85 && sample.signedAngleDeg <= 95)
+  ) {
+    return true;
   }
 
-  return (
-    alignedMinCount >= MIN_VERTICAL_TICK_CLUSTER ||
-    alignedMaxCount >= MIN_VERTICAL_TICK_CLUSTER
+  return peers.some(
+    (other) =>
+      Math.abs(other.centerX - sample.centerX) <= MAX_TICK_NEIGHBOR_GAP_PX
   );
 };
 
@@ -254,6 +285,7 @@ export const checkSvgText = (
   const diagnostics: Diagnostic[] = [];
   const rotationId = "layout/no-steep-rotated-labels";
   const rotationMeta = getRuleMetadata(rotationId);
+  const rotatedReported = new Set<string>();
 
   for (const sample of samples) {
     const contrastDiagnostic = checkSvgContrastSample(sample, uri);
@@ -268,9 +300,11 @@ export const checkSvgText = (
 
     if (
       !isVerticalTitle &&
+      !rotatedReported.has(sample.id) &&
       sample.angleDeg > MAX_LABEL_ROTATION_DEG &&
       sample.angleDeg < 180 - MAX_LABEL_ROTATION_DEG
     ) {
+      rotatedReported.add(sample.id);
       diagnostics.push({
         citation: formatRuleCitations(rotationId),
         fix:
@@ -307,7 +341,7 @@ export const checkNumericTableCells = (
       continue;
     }
 
-    if (!RIGHT_ALIGN_VALUES.has(cell.textAlign)) {
+    if (!cell.isRightAligned) {
       diagnostics.push({
         citation: formatRuleCitations(alignId),
         fix:

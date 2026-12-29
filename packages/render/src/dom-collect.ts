@@ -1,17 +1,17 @@
 import type { LabelBox } from "@xvx/core";
 
-import type { AuditScope, TextLookup } from "./dom-scope.ts";
+import type { AuditScope, SvgTextTargetRect, TextLookup } from "./dom-scope.ts";
+
+export type { TableCellSample } from "./table-collect.ts";
+
+export { collectHtmlLabelBoxes, collectTableCells } from "./table-collect.ts";
 
 export interface RotatedLabelBox extends LabelBox {
   readonly angleDeg: number;
   readonly corners?: readonly (readonly [number, number])[];
-}
-
-export interface TableCellSample {
-  readonly fontVariantNumeric: string;
+  readonly elementKey: string;
+  readonly labelText: string;
   readonly selector: string;
-  readonly text: string;
-  readonly textAlign: string;
 }
 
 export interface OverflowMetrics {
@@ -28,33 +28,60 @@ export interface SvgPaint {
   readonly strokeWidth: number;
 }
 
-interface RawLabelBox extends RotatedLabelBox {
-  readonly paint: SvgPaint | null;
+export interface RawSvgTextRun extends SvgPaint {
+  readonly angleDeg: number;
+  readonly centerX: number;
+  readonly centerY: number;
+  readonly corners?: readonly (readonly [number, number])[];
+  readonly elementIndex: number;
+  readonly elementKey: string;
+  readonly fontSizePx: number;
+  readonly fontWeight: number;
+  readonly foregroundOpacity: number;
+  readonly id: string;
+  readonly inTickGroup: boolean;
+  readonly labelText: string;
+  readonly maxY: number;
+  readonly minY: number;
+  readonly rect: SvgTextTargetRect;
+  readonly signedAngleDeg: number;
+  readonly svgKey: string;
+  readonly text: string;
+  readonly textAnchor: string;
 }
 
-/** Browser-executed extractor for label boxes contained by the audit roots. */
-export const collectLabelBoxes = (scope: AuditScope) => {
-  const NON_RENDERED_CONTAINERS =
-    "defs, clipPath, mask, marker, pattern, symbol";
+/** Browser-executed extractor for visible SVG text runs (`<text>`, `<tspan>`, and `<use>` referencing `<text>`), with screen-scaled font size, exact rotated corners, and per-run bounds. */
+export const collectRawSvgTextRuns = (scope: AuditScope) => {
+  const NON_RENDERED = "defs, clipPath, mask, marker, pattern, symbol";
+  const VISIBILITY = { opacityProperty: true, visibilityProperty: true };
+  const MIN_ROTATED_DEG = 0.5;
+  const TICK_GROUP = ".xtick, .tick, .role-axis-label";
 
-  const MIN_ROTATED_DEG = 5;
-  const boxes: RawLabelBox[] = [];
+  const INHERITED_PROPS = [
+    "fill",
+    "fill-opacity",
+    "stroke",
+    "stroke-opacity",
+    "stroke-width",
+    "font-size",
+    "font-weight",
+    "text-anchor",
+  ] as const;
 
-  const readRotatedCorners = (
-    element: Element,
+  const runs: RawSvgTextRun[] = [];
+
+  const toCorners = (
+    bbox: DOMRect,
     ctm: DOMMatrix | null,
     angleDeg: number
   ) => {
     if (
       ctm === null ||
-      !(element instanceof SVGGraphicsElement) ||
       angleDeg <= MIN_ROTATED_DEG ||
       angleDeg >= 180 - MIN_ROTATED_DEG
     ) {
       return null;
     }
-
-    const bbox = element.getBBox();
 
     const rawCorners = [
       [bbox.x, bbox.y],
@@ -70,194 +97,301 @@ export const collectLabelBoxes = (scope: AuditScope) => {
     });
   };
 
-  for (const element of scope.queryAll("svg text, th, caption, figcaption")) {
-    const text = (element.textContent ?? "").trim();
-
-    if (
-      text.length === 0 ||
-      !scope.isInRoots(element) ||
-      element.closest(NON_RENDERED_CONTAINERS) !== null ||
-      !element.checkVisibility({
-        opacityProperty: true,
-        visibilityProperty: true,
-      })
-    ) {
-      continue;
-    }
-
-    const rect = element.getBoundingClientRect();
-
-    if (rect.width === 0 || rect.height === 0) {
-      continue;
-    }
-
-    let paint: RawLabelBox["paint"] = null;
-
-    if (element instanceof SVGElement) {
-      const style = getComputedStyle(element);
-      const rawFillOp = Number(style.fillOpacity);
-      const rawStrokeOp = Number(style.strokeOpacity);
-
-      paint = {
-        fill: style.fill.trim(),
-        fillOpacity: Number.isFinite(rawFillOp) ? rawFillOp : 1,
-        stroke: style.stroke.trim(),
-        strokeOpacity: Number.isFinite(rawStrokeOp) ? rawStrokeOp : 1,
-        strokeWidth: Number(style.strokeWidth.replace("px", "")),
-      };
-    }
-
-    const id = scope.selectorOf(element);
-
-    const ctm =
-      element instanceof SVGGraphicsElement ? element.getScreenCTM() : null;
-
-    const angleDeg =
-      ctm === null
-        ? 0
-        : Math.abs((Math.atan2(ctm.b, ctm.a) * 180) / Math.PI) % 180;
-
-    const corners = readRotatedCorners(element, ctm, angleDeg);
-
-    if (corners === null) {
-      boxes.push({
-        angleDeg,
-        id,
-        maxX: rect.right,
-        maxY: rect.bottom,
-        minX: rect.left,
-        minY: rect.top,
-        paint,
-        text,
-      });
-    } else {
-      boxes.push({
-        angleDeg,
-        corners,
-        id,
-        maxX: rect.right,
-        maxY: rect.bottom,
-        minX: rect.left,
-        minY: rect.top,
-        paint,
-        text,
-      });
-    }
-  }
-
-  return boxes;
-};
-
-interface RawSvgText {
-  readonly angleDeg: number;
-  readonly fill: string;
-  readonly fillOpacity: number;
-  readonly fontSizePx: number;
-  readonly fontWeight: number;
-  readonly foregroundOpacity: number;
-  readonly id: string;
-  readonly maxY: number;
-  readonly minY: number;
-  readonly stroke: string;
-  readonly strokeOpacity: number;
-  readonly strokeWidth: number;
-  readonly svgKey: string;
-  readonly text: string;
-  readonly textAnchor: string;
-  readonly textIndex: number;
-}
-
-/** Browser-executed extractor for SVG text inside the audit roots; `textIndex` is document-wide so later evaluators resolve the same element. */
-export const collectRawSvgTexts = (scope: AuditScope) => {
-  const NON_RENDERED_CONTAINERS =
-    "defs, clipPath, mask, marker, pattern, symbol";
-
-  const samples: RawSvgText[] = [];
-
-  const elements = [...scope.svgTexts.entries()].filter(([, element]) =>
-    scope.isInRoots(element)
-  );
-
-  for (const [index, element] of elements) {
-    const text = (element.textContent ?? "").trim();
-
-    if (
-      text.length === 0 ||
-      element.closest(NON_RENDERED_CONTAINERS) !== null ||
-      !element.checkVisibility({
-        opacityProperty: true,
-        visibilityProperty: true,
-      })
-    ) {
-      continue;
-    }
-
-    const rect = element.getBoundingClientRect();
-
-    if (rect.width === 0 || rect.height === 0) {
-      continue;
-    }
-
-    const style = getComputedStyle(element);
-    const rawFillOpacity = Number(style.fillOpacity);
-    const fillOpacity = Number.isFinite(rawFillOpacity) ? rawFillOpacity : 1;
-    const rawStrokeOpacity = Number(style.strokeOpacity);
-
-    const strokeOpacity = Number.isFinite(rawStrokeOpacity)
-      ? rawStrokeOpacity
-      : 1;
-
-    let foregroundOpacity = fillOpacity;
+  const ancestorOpacityOf = (element: Element, baseOpacity: number) => {
+    let opacity = baseOpacity;
 
     for (const ancestor of scope.boxAncestorsOf(element)) {
-      const ancestorOpacity = Number(getComputedStyle(ancestor).opacity);
+      const value = Number(getComputedStyle(ancestor).opacity);
 
-      if (Number.isFinite(ancestorOpacity)) {
-        foregroundOpacity *= ancestorOpacity;
+      if (Number.isFinite(value)) {
+        opacity *= value;
       }
     }
 
-    const fontSize = Number(style.fontSize.replace("px", ""));
-    const parsedWeight = Number(style.fontWeight);
-    const fontWeight = Number.isFinite(parsedWeight) ? parsedWeight : 400;
+    return opacity;
+  };
+
+  const isSetInTarget = (node: Element, target: Element, property: string) => {
+    const outer = target.parentElement;
+
+    return (
+      outer === null ||
+      getComputedStyle(node).getPropertyValue(property) !==
+        getComputedStyle(outer).getPropertyValue(property) ||
+      scope
+        .ancestorsOf(node)
+        .some(
+          (ancestor) =>
+            target.contains(ancestor) &&
+            (ancestor.hasAttribute(property) ||
+              (ancestor instanceof SVGElement &&
+                ancestor.style.getPropertyValue(property) !== ""))
+        )
+    );
+  };
+
+  const readInheritedStyle = (
+    node: Element,
+    useEl: SVGUseElement | null,
+    useTarget: Element | null
+  ) => {
+    const nodeStyle = getComputedStyle(node);
+    const useStyle = useEl === null ? null : getComputedStyle(useEl);
+
+    const readProp = (prop: (typeof INHERITED_PROPS)[number]) =>
+      useStyle === null ||
+      useTarget === null ||
+      isSetInTarget(node, useTarget, prop)
+        ? nodeStyle.getPropertyValue(prop)
+        : useStyle.getPropertyValue(prop);
+
+    const rawFillOp = Number(readProp("fill-opacity"));
+    const rawStrokeOp = Number(readProp("stroke-opacity"));
+    const rawFontSize = Number(readProp("font-size").replace("px", ""));
+    const rawWeight = Number(readProp("font-weight"));
+    const rawStrokeW = Number(readProp("stroke-width").replace("px", ""));
+
+    return {
+      fill: readProp("fill").trim(),
+      fillOpacity: Number.isFinite(rawFillOp) ? rawFillOp : 1,
+      fontSize: rawFontSize > 0 ? rawFontSize : 12,
+      fontWeight: Number.isFinite(rawWeight) ? rawWeight : 400,
+      stroke: readProp("stroke").trim(),
+      strokeOpacity: Number.isFinite(rawStrokeOp) ? rawStrokeOp : 1,
+      strokeWidth: Number.isFinite(rawStrokeW) ? rawStrokeW : 0,
+      textAnchor: readProp("text-anchor").trim(),
+    };
+  };
+
+  const collectTextPaintRuns = (textEl: SVGTextContentElement) => {
+    const items: {
+      readonly host: Element;
+      readonly rect: DOMRect;
+      readonly text: string;
+    }[] = [];
+
+    if (textEl.querySelector("tspan") === null) {
+      const text = (textEl.textContent ?? "").trim();
+      const rect = textEl.getBoundingClientRect();
+
+      if (text.length > 0 && rect.width > 0 && rect.height > 0) {
+        items.push({ host: textEl, rect, text });
+      }
+
+      return items;
+    }
+
+    const walker = document.createTreeWalker(textEl, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+
+    while (node !== null) {
+      const text = (node.textContent ?? "").trim();
+      const host = node.parentElement;
+
+      if (
+        text.length > 0 &&
+        host !== null &&
+        host.checkVisibility(VISIBILITY)
+      ) {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const rangeRect = range.getBoundingClientRect();
+
+        const rect =
+          rangeRect.width > 0 && rangeRect.height > 0
+            ? rangeRect
+            : host.getBoundingClientRect();
+
+        if (rect.width > 0 && rect.height > 0) {
+          items.push({ host, rect, text });
+        }
+      }
+
+      node = walker.nextNode();
+    }
+
+    return items;
+  };
+
+  const pushRun = (
+    hostEl: Element,
+    geometryEl: Element,
+    elementIndex: number,
+    styleSource: Element,
+    useEl: SVGUseElement | null,
+    useTarget: Element | null,
+    rect: DOMRect,
+    text: string,
+    labelText: string,
+    useBBoxCorners: boolean
+  ) => {
+    const ownerSvg = hostEl.closest("svg");
+    const svgIndex = ownerSvg === null ? -1 : scope.svgs.indexOf(ownerSvg);
+    const style = readInheritedStyle(styleSource, useEl, useTarget);
 
     const ctm =
-      element instanceof SVGGraphicsElement ? element.getScreenCTM() : null;
+      geometryEl instanceof SVGGraphicsElement
+        ? geometryEl.getScreenCTM()
+        : null;
 
-    const angleDeg =
+    const signedAngleDeg =
+      ctm === null ? 0 : (Math.atan2(ctm.b, ctm.a) * 180) / Math.PI;
+
+    const angleDeg = Math.abs(signedAngleDeg) % 180;
+
+    const rawScale =
       ctm === null
-        ? 0
-        : Math.abs((Math.atan2(ctm.b, ctm.a) * 180) / Math.PI) % 180;
+        ? 1
+        : Math.min(Math.hypot(ctm.a, ctm.b), Math.hypot(ctm.c, ctm.d));
 
-    const ownerSvg = element.closest("svg");
-    const svgIndex = ownerSvg === null ? -1 : scope.svgs.indexOf(ownerSvg);
+    const scale = rawScale > 0 ? rawScale : 1;
 
-    const id = scope.selectorOf(element);
+    const corners =
+      useBBoxCorners && geometryEl instanceof SVGGraphicsElement
+        ? toCorners(geometryEl.getBBox(), ctm, angleDeg)
+        : null;
 
-    samples.push({
+    const effectiveOpacity = ancestorOpacityOf(
+      useEl ?? styleSource,
+      style.fillOpacity
+    );
+
+    const base: RawSvgTextRun = {
       angleDeg,
-      fill: style.fill.trim(),
-      fillOpacity,
-      fontSizePx: fontSize > 0 ? fontSize : 12,
-      fontWeight,
-      foregroundOpacity,
-      id,
+      centerX: (rect.left + rect.right) / 2,
+      centerY: (rect.top + rect.bottom) / 2 + window.scrollY,
+      elementIndex,
+      elementKey: `svg:${elementIndex}`,
+      fill: style.fill,
+      fillOpacity: style.fillOpacity,
+      fontSizePx: style.fontSize * scale,
+      fontWeight: style.fontWeight,
+      foregroundOpacity: effectiveOpacity,
+      id: scope.selectorOf(hostEl),
+      inTickGroup: hostEl.closest(TICK_GROUP) !== null,
+      labelText,
       maxY: rect.bottom + window.scrollY,
       minY: rect.top + window.scrollY,
-      stroke: style.stroke.trim(),
-      strokeOpacity,
-      strokeWidth: Number(style.strokeWidth.replace("px", "")),
+      rect: {
+        bottom: rect.bottom,
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+      },
+      signedAngleDeg,
+      stroke: style.stroke,
+      strokeOpacity: style.strokeOpacity,
+      strokeWidth: style.strokeWidth,
       svgKey: `svg:${svgIndex}`,
       text,
-      textAnchor: style.textAnchor.trim(),
-      textIndex: index,
-    });
+      textAnchor: style.textAnchor,
+    };
+
+    runs.push(corners === null ? base : { ...base, corners });
+  };
+
+  const inspectUseElement = (element: SVGUseElement, index: number) => {
+    const href = element.href.baseVal;
+
+    const target = href.startsWith("#")
+      ? scope.findById(element, href.slice(1))
+      : null;
+
+    if (target === null) {
+      return;
+    }
+
+    const useRect = element.getBoundingClientRect();
+
+    if (useRect.width <= 0 || useRect.height <= 0) {
+      return;
+    }
+
+    const textTargets =
+      target instanceof SVGTextContentElement
+        ? [target]
+        : [...target.querySelectorAll("text")].filter(
+            (child): child is SVGTextElement => child instanceof SVGTextElement
+          );
+
+    for (const textTarget of textTargets) {
+      const text = (textTarget.textContent ?? "").trim();
+
+      if (text.length === 0) {
+        continue;
+      }
+
+      const firstTspan = textTarget.querySelector("tspan");
+
+      const styleSource =
+        firstTspan !== null && (firstTspan.textContent ?? "").trim() === text
+          ? firstTspan
+          : textTarget;
+
+      pushRun(
+        element,
+        element,
+        index,
+        styleSource,
+        element,
+        target,
+        useRect,
+        text,
+        text,
+        true
+      );
+    }
+  };
+
+  const inspectTextElement = (
+    element: SVGTextContentElement,
+    index: number
+  ) => {
+    const fullText = (element.textContent ?? "").trim();
+
+    if (fullText.length === 0) {
+      return;
+    }
+
+    const textRuns = collectTextPaintRuns(element);
+    const singleRun = textRuns.length === 1;
+
+    for (const run of textRuns) {
+      pushRun(
+        element,
+        singleRun ? element : run.host,
+        index,
+        run.host,
+        null,
+        null,
+        run.rect,
+        run.text,
+        singleRun ? fullText : run.text,
+        singleRun
+      );
+    }
+  };
+
+  for (const [index, element] of scope.svgTexts.entries()) {
+    if (
+      !scope.isInRoots(element) ||
+      element.closest(NON_RENDERED) !== null ||
+      !element.checkVisibility(VISIBILITY)
+    ) {
+      continue;
+    }
+
+    if (element instanceof SVGUseElement) {
+      inspectUseElement(element, index);
+    } else if (element instanceof SVGTextContentElement) {
+      inspectTextElement(element, index);
+    }
   }
 
-  return samples;
+  return runs;
 };
 
-/** Browser-executed evaluator that walks each SVG text sample up to the document root for background layers. */
+/** Browser-executed evaluator that walks each SVG text host up to the document root for HTML background layers. */
 export const collectHtmlAncestorLayers = ({ indices, scope }: TextLookup) =>
   indices.map((textIndex) => {
     const element = scope.svgTexts[textIndex] ?? null;
@@ -284,36 +418,6 @@ export const collectHtmlAncestorLayers = ({ indices, scope }: TextLookup) =>
 
     return htmlLayers;
   });
-
-/** Browser-executed extractor for visible table cells contained by the audit roots. */
-export const collectTableCells = (scope: AuditScope) => {
-  const cells: TableCellSample[] = [];
-
-  for (const element of scope.queryAll("table td")) {
-    if (
-      !scope.isInRoots(element) ||
-      !element.checkVisibility({
-        opacityProperty: true,
-        visibilityProperty: true,
-      })
-    ) {
-      continue;
-    }
-
-    const style = getComputedStyle(element);
-
-    const selector = scope.selectorOf(element);
-
-    cells.push({
-      fontVariantNumeric: style.fontVariantNumeric,
-      selector,
-      text: (element.textContent ?? "").trim(),
-      textAlign: style.textAlign,
-    });
-  }
-
-  return cells;
-};
 
 /** Browser-executed extractor for the horizontal extent of each audit root. */
 export const collectOverflow = (scope: AuditScope) =>

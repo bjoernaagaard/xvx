@@ -59,7 +59,7 @@ describe("offline Vega", () => {
 
       const table = {
         name: "t",
-        values: Array.from({ length: 7 }, (_, x) => ({ x })),
+        values: Array.from({ length: 7 }, (_, index) => ({ x: index + 1 })),
       };
 
       const grouped = (count: number) =>

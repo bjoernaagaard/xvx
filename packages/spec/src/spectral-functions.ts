@@ -1,6 +1,67 @@
 import { createRulesetFunction } from "@stoplight/spectral-core";
 import type { IFunctionResult } from "@stoplight/spectral-core";
 import { findIndistinguishablePalettePairs } from "@xvx/core";
+import { Schema } from "effect";
+
+const INDEX_SEGMENT = /^\d+$/u;
+const ARRAY_COMPOSITORS = new Set(["concat", "hconcat", "layer", "vconcat"]);
+
+const yChannelSchema = Schema.Struct({
+  aggregate: Schema.optional(Schema.Json),
+  axis: Schema.optional(Schema.Json),
+  datum: Schema.optional(Schema.Json),
+  field: Schema.optional(Schema.Json),
+  value: Schema.optional(Schema.Json),
+});
+
+const layerNodeSchema = Schema.Struct({
+  encoding: Schema.optional(
+    Schema.Struct({
+      y: Schema.optional(Schema.Json),
+    })
+  ),
+  layer: Schema.optional(Schema.Array(Schema.Json)),
+});
+
+/** Returns whether a JSON path walks only Vega-Lite view composition nodes from the root. */
+export const isVegaLiteViewPath = (path: readonly (string | number)[]) => {
+  let index = 0;
+
+  while (index < path.length) {
+    const key = String(path[index]);
+
+    if (key === "spec") {
+      index += 1;
+      continue;
+    }
+
+    if (ARRAY_COMPOSITORS.has(key) && index + 1 < path.length) {
+      if (!INDEX_SEGMENT.test(String(path[index + 1]))) {
+        return false;
+      }
+
+      index += 2;
+      continue;
+    }
+
+    return false;
+  }
+
+  return true;
+};
+
+/** Returns whether a rainbow scheme path sits inside real Vega-Lite config or view encodings, not inert data/metadata. */
+export const isVegaLiteSchemePath = (path: readonly (string | number)[]) => {
+  if (path[0] === "config") {
+    return true;
+  }
+
+  const encodingIndex = path.indexOf("encoding");
+
+  return (
+    encodingIndex !== -1 && isVegaLiteViewPath(path.slice(0, encodingIndex))
+  );
+};
 
 interface ColorEncodingInput {
   readonly scale?: {
@@ -10,7 +71,10 @@ interface ColorEncodingInput {
 }
 
 interface DualYInput {
-  readonly layer?: readonly unknown[];
+  readonly encoding?: {
+    readonly y?: Schema.Json;
+  };
+  readonly layer?: readonly Schema.Json[];
   readonly resolve?: {
     readonly scale?: {
       readonly y?: string;
@@ -53,7 +117,57 @@ export const checkPalette = (range: readonly string[]) => {
   ] satisfies IFunctionResult[];
 };
 
-/** Spectral function checking discrete color or fill ranges for CVD indistinguishability. */
+const hasActiveYAxis = (encoding: Schema.Json | undefined) => {
+  if (!Schema.is(yChannelSchema)(encoding)) {
+    return false;
+  }
+
+  if (encoding.axis === null || encoding.axis === false) {
+    return false;
+  }
+
+  return (
+    encoding.field !== undefined ||
+    encoding.aggregate !== undefined ||
+    encoding.datum !== undefined ||
+    encoding.value !== undefined
+  );
+};
+
+const layerHasVisibleY = (
+  layer: Schema.Json,
+  inheritedY: Schema.Json | undefined
+) => {
+  const stack: {
+    readonly inherited: Schema.Json | undefined;
+    readonly node: Schema.Json;
+  }[] = [{ inherited: inheritedY, node: layer }];
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+
+    if (current === undefined || !Schema.is(layerNodeSchema)(current.node)) {
+      continue;
+    }
+
+    const ownY =
+      current.node.encoding !== undefined && "y" in current.node.encoding
+        ? current.node.encoding.y
+        : current.inherited;
+
+    if (current.node.layer !== undefined) {
+      for (const child of current.node.layer) {
+        stack.push({ inherited: ownY, node: child });
+      }
+    } else if (hasActiveYAxis(ownY)) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+/** Spectral function checking discrete color, fill, or stroke ranges for CVD indistinguishability. */
 export const paletteCvdFunction = createRulesetFunction<
   ColorEncodingInput,
   null
@@ -79,8 +193,9 @@ export const paletteCvdFunction = createRulesetFunction<
     },
     options: null,
   },
-  (targetVal) => {
+  (targetVal, _opts, context) => {
     if (
+      !isVegaLiteViewPath(context.path.slice(0, -2)) ||
       targetVal.type === "quantitative" ||
       targetVal.type === "temporal" ||
       targetVal.scale?.range === undefined
@@ -92,7 +207,7 @@ export const paletteCvdFunction = createRulesetFunction<
   }
 );
 
-/** Spectral function flagging layered specs that resolve independent dual y-axes. */
+/** Spectral function flagging layered specs that resolve independent dual y-axes across two or more y-encoded layers. */
 export const dualYAxisFunction = createRulesetFunction<DualYInput, null>(
   {
     input: {
@@ -115,14 +230,29 @@ export const dualYAxisFunction = createRulesetFunction<DualYInput, null>(
     },
     options: null,
   },
-  (_targetVal, _opts, context) =>
-    [
+  (targetVal, _opts, context) => {
+    if (!isVegaLiteViewPath(context.path)) {
+      return [];
+    }
+
+    const inheritedY = targetVal.encoding?.y;
+
+    const layersWithY = (targetVal.layer ?? []).filter((child) =>
+      layerHasVisibleY(child, inheritedY)
+    ).length;
+
+    if (layersWithY < 2) {
+      return [];
+    }
+
+    return [
       {
         message:
           "Layered chart resolves independent dual y-axes ('resolve.scale.y: independent').",
         path: [...context.path, "resolve", "scale", "y"],
       },
-    ] satisfies IFunctionResult[]
+    ] satisfies IFunctionResult[];
+  }
 );
 
 /** Spectral function flagging faceted or repeated small multiples with independent scales. */
@@ -147,6 +277,10 @@ export const facetScalesFunction = createRulesetFunction<
     options: null,
   },
   (targetVal, _opts, context) => {
+    if (!isVegaLiteViewPath(context.path)) {
+      return [];
+    }
+
     const isSmallMultiple =
       targetVal.facet !== undefined ||
       targetVal.repeat !== undefined ||

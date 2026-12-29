@@ -132,6 +132,7 @@ const checkCommand = Command.make(
 
       const renderer = yield* Effect.cached(acquireRenderer);
       const executionErrors: string[] = [];
+      const notebookUris = new Set<string>();
 
       const inputs = files.map((file) =>
         resolveInput(file, inputFormat, stdinFilename)
@@ -196,6 +197,7 @@ const checkCommand = Command.make(
             figures,
             Effect.forEach((figure) => {
               const figureUri = `${uri}#cell=${figure.cell}&output=${figure.output}`;
+              notebookUris.add(figureUri);
 
               return checkSavedFigure(figure, figureUri).pipe(
                 Effect.catch(recordFailure(figureUri))
@@ -228,6 +230,7 @@ const checkCommand = Command.make(
       if (
         diagnostics.length > 0 ||
         executionErrors.length === 0 ||
+        format === "sarif" ||
         (batch && format !== "text")
       ) {
         yield* printDiagnostics(
@@ -235,7 +238,8 @@ const checkCommand = Command.make(
           format,
           version,
           batch,
-          executionErrors
+          executionErrors,
+          notebookUris
         );
       }
 

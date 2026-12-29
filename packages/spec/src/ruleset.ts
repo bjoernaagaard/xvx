@@ -57,7 +57,7 @@ export const XVX_SPECTRAL_RULESET: RulesetDefinition = {
     "color/palette-cvd-distinguishable": {
       description:
         "Explicit categorical color ranges should stay separable under color-vision deficiencies.",
-      given: ["$..encoding.color", "$..encoding.fill"],
+      given: ["$..encoding.color", "$..encoding.fill", "$..encoding.stroke"],
       message: "{{error}}",
       resolved: false,
       severity: "warn",

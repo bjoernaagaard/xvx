@@ -12,10 +12,13 @@ import {
 import type { DatasetLineage } from "./dataset-lineage.ts";
 import {
   channelsSchema,
+  classifyQuantitativeFill,
+  countVisibleArcSlices,
   hasGeoAreaEncoding,
+  hasOnlyNonArealGeometries,
   partitionPiePanels,
 } from "./mark-encoding.ts";
-import type { EndpointObject, ProductionRule } from "./mark-encoding.ts";
+import type { ProductionRule } from "./mark-encoding.ts";
 
 const projectionSchema = Schema.Struct({
   name: Schema.String,
@@ -35,10 +38,7 @@ const compiledMarkSchema = Schema.Struct({
     Schema.Struct({
       data: Schema.optional(Schema.String),
       facet: Schema.optional(
-        Schema.Struct({
-          data: Schema.String,
-          name: Schema.String,
-        })
+        Schema.Struct({ data: Schema.String, name: Schema.String })
       ),
     })
   ),
@@ -62,46 +62,74 @@ const compiledMarkSchema = Schema.Struct({
 
 type CompiledMark = typeof compiledMarkSchema.Type;
 
+type PathSegment = number | string;
+
 export const MAX_PIE_SLICES = 5;
 
 export interface RealizedPieMark {
-  readonly panelCount: number;
-  readonly failingPanelCount: number;
-  readonly unresolved: boolean;
   readonly blocked: boolean;
+  readonly dataPath: readonly PathSegment[] | undefined;
+  readonly failingPanelCount: number;
+  readonly markName: string | undefined;
+  readonly markPath: readonly PathSegment[];
+  readonly panelCount: number;
   readonly sliceCount: number | null;
+  readonly unresolved: boolean;
+}
+
+export interface ChoroplethTarget {
+  readonly channel: "color" | "fill" | "fillOpacity" | "opacity";
+  readonly markName: string | undefined;
+  readonly markPath: readonly PathSegment[];
+  readonly mercator: boolean;
+  readonly projectionPath: readonly PathSegment[] | undefined;
+  readonly quantitative: boolean;
+  readonly unresolvedProjection: boolean;
+}
+
+export interface TimeSeriesTarget {
+  readonly markName: string | undefined;
+  readonly markPath: readonly PathSegment[];
+  readonly markType: "area" | "line";
 }
 
 export interface CompiledTargets {
-  readonly pieMarks: RealizedPieMark[];
   readonly bars: {
     readonly axis: "x" | "y";
     readonly blocked: boolean;
     readonly local: boolean;
+    readonly markName: string | undefined;
+    readonly markPath: readonly PathSegment[];
     readonly scaleName: string;
+    readonly scalePath: readonly PathSegment[] | undefined;
   }[];
-  hasUnresolvedProjection: boolean;
-  hasMercatorChoropleth: boolean;
-  hasQuantitativeChoropleth: boolean;
-  hasUnresolvedBarMark: boolean;
-  readonly verticalTimeSeriesMarks: ("area" | "line")[];
+  readonly choropleths: ChoroplethTarget[];
+  readonly pieMarks: RealizedPieMark[];
+  readonly unresolvedBarPaths: {
+    readonly markName: string | undefined;
+    readonly markPath: readonly PathSegment[];
+  }[];
+  readonly verticalTimeSeriesMarks: TimeSeriesTarget[];
 }
 
 export interface InheritedContext {
-  readonly raw: boolean;
   readonly blockedGroup: boolean;
-  readonly localScales: ReadonlySet<string>;
-  readonly scenes: readonly (Scene | undefined)[];
-  readonly lineage: DatasetLineage;
-  readonly defaultProjection: string | null;
-  readonly projections: ReadonlyMap<string, string | null>;
-  readonly origins: ReadonlyMap<string, number | string | null>;
   readonly blockedScales: ReadonlySet<string>;
+  readonly dataPaths: ReadonlyMap<string, readonly PathSegment[]>;
+  readonly defaultProjection: string | null;
+  readonly lineage: DatasetLineage;
+  readonly localScales: ReadonlySet<string>;
+  readonly origins: ReadonlyMap<string, number | string | null>;
+  readonly path: readonly PathSegment[];
+  readonly projectionPaths: ReadonlyMap<string, readonly PathSegment[]>;
+  readonly projections: ReadonlyMap<string, string | null>;
+  readonly raw: boolean;
+  readonly scalePaths: ReadonlyMap<string, readonly PathSegment[]>;
   readonly scales: ReadonlyMap<string, string>;
+  readonly scenes: readonly (Scene | undefined)[];
 }
 
 const QUANTITATIVE_SCALES = new Set(["linear", "log", "pow", "sqrt", "symlog"]);
-
 const TEMPORAL_SCALES = new Set(["time", "utc"]);
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 
@@ -113,9 +141,6 @@ const firstEndpoint = (rule: ProductionRule | undefined) => {
 
   return first;
 };
-
-const extractFieldName = (field: EndpointObject["field"]) =>
-  Predicate.isString(field) ? field : undefined;
 
 const isScaleBlocked = (
   scaleName: string,
@@ -129,7 +154,8 @@ const isScaleBlocked = (
 const inspectBarMark = (
   decoded: CompiledMark,
   ctx: InheritedContext,
-  targets: CompiledTargets
+  targets: CompiledTargets,
+  markPath: readonly PathSegment[]
 ) => {
   const update = decoded.encode?.update;
 
@@ -149,30 +175,10 @@ const inspectBarMark = (
 
   const bins = ctx.lineage.binFields.get(dataName) ?? EMPTY_STRING_SET;
   const stacks = ctx.lineage.stackFields.get(dataName) ?? EMPTY_STRING_SET;
-  const endpoints = [update.x, update.x2, update.y, update.y2];
-
-  if (
-    endpoints.some((rule) =>
-      array(rule).some((entry) => bins.has(extractFieldName(entry.field) ?? ""))
-    )
-  ) {
-    return;
-  }
-
-  inspectAxes(update, ctx, targets, stacks, dataName);
-};
-
-const inspectAxes = (
-  update: typeof channelsSchema.Type,
-  ctx: InheritedContext,
-  targets: CompiledTargets,
-  stacks: ReadonlySet<string>,
-  dataName: string
-) => {
   let ambiguous = false;
 
   for (const axis of ["y", "x"] as const) {
-    const scaleName = barScale(update, axis, ctx, stacks, dataName);
+    const scaleName = barScale(update, axis, ctx, bins, stacks, dataName);
 
     if (scaleName === null) {
       ambiguous = true;
@@ -184,7 +190,10 @@ const inspectAxes = (
         axis,
         blocked: isScaleBlocked(scaleName, dataName, ctx),
         local: ctx.localScales.has(scaleName),
+        markName: decoded.name,
+        markPath,
         scaleName,
+        scalePath: ctx.scalePaths.get(scaleName),
       });
 
       return;
@@ -192,14 +201,15 @@ const inspectAxes = (
   }
 
   if (ambiguous) {
-    targets.hasUnresolvedBarMark = true;
+    targets.unresolvedBarPaths.push({ markName: decoded.name, markPath });
   }
 };
 
 const inspectChoroplethMark = (
   decoded: CompiledMark,
   ctx: InheritedContext,
-  targets: CompiledTargets
+  targets: CompiledTargets,
+  markPath: readonly PathSegment[]
 ) => {
   if (decoded.type !== "shape") {
     return;
@@ -219,55 +229,34 @@ const inspectChoroplethMark = (
 
   const update = decoded.encode?.update;
 
-  if (!hasGeoAreaEncoding(update)) {
+  if (!hasGeoAreaEncoding(update) || hasOnlyNonArealGeometries(ctx.scenes)) {
     return;
   }
 
   const projName = geoTransform?.projection ?? "projection";
+  const projType = ctx.projections.get(projName);
 
-  if (ctx.projections.get(projName) === null) {
-    targets.hasUnresolvedProjection = true;
-  }
+  const { channel, quantitative } = classifyQuantitativeFill(
+    update,
+    ctx.scales
+  );
 
-  if (ctx.projections.get(projName) === "mercator") {
-    targets.hasMercatorChoropleth = true;
-  }
-
-  inspectFill(update, ctx, targets);
-};
-
-const inspectFill = (
-  update: typeof channelsSchema.Type | undefined,
-  ctx: InheritedContext,
-  targets: CompiledTargets
-) => {
-  const opacity = [update?.fillOpacity, update?.opacity].flatMap(array);
-
-  if (
-    opacity.some(
-      (entry) => entry.scale === undefined && entry.field !== undefined
-    )
-  ) {
-    targets.hasQuantitativeChoropleth = true;
-  }
-
-  for (const fillEntry of [...array(update?.fill), ...opacity]) {
-    if (fillEntry.scale === undefined) {
-      continue;
-    }
-
-    const fillScaleType = ctx.scales.get(fillEntry.scale) ?? "linear";
-
-    if (fillScaleType !== "ordinal" && fillScaleType !== "band") {
-      targets.hasQuantitativeChoropleth = true;
-    }
-  }
+  targets.choropleths.push({
+    channel,
+    markName: decoded.name,
+    markPath,
+    mercator: projType === "mercator",
+    projectionPath: ctx.projectionPaths.get(projName),
+    quantitative,
+    unresolvedProjection: projType === null,
+  });
 };
 
 const inspectVerticalTimeMark = (
   decoded: CompiledMark,
   ctx: InheritedContext,
-  targets: CompiledTargets
+  targets: CompiledTargets,
+  markPath: readonly PathSegment[]
 ) => {
   if (decoded.type !== "line" && decoded.type !== "area") {
     return;
@@ -276,22 +265,23 @@ const inspectVerticalTimeMark = (
   const x = firstEndpoint(decoded.encode?.update?.x);
   const y = firstEndpoint(decoded.encode?.update?.y);
 
-  if (ctx.raw && (x?.field === undefined || y?.field === undefined)) {
+  if (
+    (ctx.raw && (x?.field === undefined || y?.field === undefined)) ||
+    x?.scale === undefined ||
+    y?.scale === undefined
+  ) {
     return;
   }
 
-  const xScale = x?.scale;
-  const yScale = y?.scale;
-
-  if (xScale === undefined || yScale === undefined) {
-    return;
-  }
-
-  const xType = ctx.scales.get(xScale) ?? "linear";
-  const yType = ctx.scales.get(yScale) ?? "linear";
+  const xType = ctx.scales.get(x.scale) ?? "linear";
+  const yType = ctx.scales.get(y.scale) ?? "linear";
 
   if (TEMPORAL_SCALES.has(yType) && QUANTITATIVE_SCALES.has(xType)) {
-    targets.verticalTimeSeriesMarks.push(decoded.type);
+    targets.verticalTimeSeriesMarks.push({
+      markName: decoded.name,
+      markPath,
+      markType: decoded.type,
+    });
   }
 };
 
@@ -299,43 +289,51 @@ const inspectArc = (
   mark: CompiledMark,
   update: typeof channelsSchema.Type,
   ctx: InheritedContext,
-  targets: CompiledTargets
+  targets: CompiledTargets,
+  markPath: readonly PathSegment[]
 ) => {
-  if (
-    mark.type === "arc" &&
+  const hasAngularEncoding =
     mark.from?.data !== undefined &&
-    !ctx.lineage.hierarchies.has(mark.from.data) &&
-    (!ctx.raw ||
-      ctx.lineage.pieDatasets.has(mark.from.data) ||
+    (ctx.lineage.pieDatasets.has(mark.from.data) ||
       [update.startAngle, update.endAngle].some((rule) =>
         array(rule).some(
           (entry) => entry.field !== undefined || entry.signal !== undefined
         )
-      ))
+      ));
+
+  if (
+    mark.type !== "arc" ||
+    mark.from?.data === undefined ||
+    ctx.lineage.hierarchies.has(mark.from.data) ||
+    !hasAngularEncoding
   ) {
-    const dataBlocked = ctx.lineage.blockedDatasets.has(mark.from.data);
-    const blocked = dataBlocked || ctx.blockedGroup;
-
-    if (!blocked && ctx.scenes.length === 0) {
-      return;
-    }
-
-    const defined = dataBlocked
-      ? []
-      : ctx.scenes.filter((scene): scene is Scene => scene !== undefined);
-
-    const { hasSplit, resolved } = partitionPiePanels(defined);
-    const counts = resolved.map((scene) => scene.items.length);
-
-    targets.pieMarks.push({
-      blocked,
-      unresolved: blocked || hasSplit || defined.length < ctx.scenes.length,
-      sliceCount: extent(counts)[1] ?? null,
-      panelCount: ctx.scenes.length,
-      failingPanelCount: counts.filter((count) => count > MAX_PIE_SLICES)
-        .length,
-    });
+    return;
   }
+
+  const dataBlocked = ctx.lineage.blockedDatasets.has(mark.from.data);
+  const blocked = dataBlocked || ctx.blockedGroup;
+
+  if (!blocked && ctx.scenes.length === 0) {
+    return;
+  }
+
+  const defined = dataBlocked
+    ? []
+    : ctx.scenes.filter((scene): scene is Scene => scene !== undefined);
+
+  const { hasSplit, resolved } = partitionPiePanels(defined);
+  const counts = resolved.map(countVisibleArcSlices);
+
+  targets.pieMarks.push({
+    blocked,
+    dataPath: ctx.dataPaths.get(mark.from.data),
+    failingPanelCount: counts.filter((count) => count > MAX_PIE_SLICES).length,
+    markName: mark.name,
+    markPath,
+    panelCount: ctx.scenes.length,
+    sliceCount: extent(counts)[1] ?? null,
+    unresolved: blocked || hasSplit || defined.length < ctx.scenes.length,
+  });
 };
 
 const childScenes = (
@@ -346,7 +344,7 @@ const childScenes = (
   const scenes: (Scene | undefined)[] = [];
   const name = mark.name === "" ? undefined : mark.name;
 
-  if (mark.type !== "group" && mark.type !== "arc") {
+  if (mark.type !== "group" && mark.type !== "arc" && mark.type !== "shape") {
     return scenes;
   }
 
@@ -386,18 +384,24 @@ const isGroupBlocked = (mark: CompiledMark, inherited: InheritedContext) => {
   );
 };
 
-const groupProjections = (mark: CompiledMark, inherited: InheritedContext) => {
+const groupProjections = (
+  mark: CompiledMark,
+  inherited: InheritedContext,
+  markPath: readonly PathSegment[]
+) => {
   const projections = new Map(inherited.projections);
+  const projectionPaths = new Map(inherited.projectionPaths);
 
-  for (const proj of mark.projections ?? []) {
+  for (const [projIndex, proj] of (mark.projections ?? []).entries()) {
     const type = proj.type ?? inherited.defaultProjection;
     projections.set(
       proj.name,
       Predicate.isString(type) ? type.toLowerCase() : null
     );
+    projectionPaths.set(proj.name, [...markPath, "projections", projIndex]);
   }
 
-  return projections;
+  return { projectionPaths, projections };
 };
 
 /** Walks compiled Vega mark groups to classify magnitude bars, pie arcs, choropleths, and time-series marks. */
@@ -407,27 +411,45 @@ export const collectCompiledTargets = (
   targets: CompiledTargets
 ) => {
   for (const [index, rawMark] of marks.entries()) {
+    const markPath: readonly PathSegment[] = [
+      ...inherited.path,
+      "marks",
+      index,
+    ];
+
     if (!Schema.is(compiledMarkSchema)(rawMark)) {
-      if (
-        Predicate.isObject(rawMark) &&
-        "type" in rawMark &&
-        rawMark["type"] === "rect"
-      ) {
-        targets.hasUnresolvedBarMark = true;
+      if (Predicate.isObject(rawMark) && rawMark["type"] === "rect") {
+        const markName = Predicate.isString(rawMark["name"])
+          ? rawMark["name"]
+          : undefined;
+
+        targets.unresolvedBarPaths.push({ markName, markPath });
       }
 
       continue;
     }
 
     const scales = new Map(inherited.scales);
+    const scalePaths = new Map(inherited.scalePaths);
     const origins = new Map(inherited.origins);
 
-    for (const scale of rawMark.scales ?? []) {
+    for (const [scaleIndex, scale] of (rawMark.scales ?? []).entries()) {
       scales.set(scale.name, scale.type ?? "linear");
+      scalePaths.set(scale.name, [...markPath, "scales", scaleIndex]);
       origins.set(scale.name, scaleOrigin(scale));
     }
 
-    const projections = groupProjections(rawMark, inherited);
+    const dataPaths = new Map(inherited.dataPaths);
+
+    for (const [dataIndex, dataset] of (rawMark.data ?? []).entries()) {
+      dataPaths.set(dataset.name, [...markPath, "data", dataIndex]);
+    }
+
+    const { projectionPaths, projections } = groupProjections(
+      rawMark,
+      inherited,
+      markPath
+    );
 
     const lineage = extendDatasetLineage(
       rawMark.data,
@@ -443,28 +465,31 @@ export const collectCompiledTargets = (
 
     const ctx: InheritedContext = {
       blockedGroup: isGroupBlocked(rawMark, inherited),
-      raw: inherited.raw,
+      blockedScales,
+      dataPaths,
       defaultProjection: inherited.defaultProjection,
+      lineage,
       localScales: new Set([
         ...inherited.localScales,
         ...(rawMark.scales ?? []).map((scale) => scale.name),
       ]),
+      origins,
+      path: markPath,
+      projectionPaths,
+      projections,
+      raw: inherited.raw,
+      scalePaths,
+      scales,
       // Gap: Vega places axes before user marks in scene order. https://github.com/vega/vega/blob/main/packages/vega-parser/src/parsers/scope.js
       scenes: childScenes(inherited, rawMark, axes.length + index),
-      lineage,
-      projections,
-      origins,
-      blockedScales,
-      scales,
     };
 
     const update = { ...rawMark.encode?.enter, ...rawMark.encode?.update };
     const mark = { ...rawMark, encode: { update } };
-    inspectBarMark(mark, ctx, targets);
-    inspectChoroplethMark(mark, ctx, targets);
-    inspectVerticalTimeMark(mark, ctx, targets);
-
-    inspectArc(mark, update, ctx, targets);
+    inspectBarMark(mark, ctx, targets, markPath);
+    inspectChoroplethMark(mark, ctx, targets, markPath);
+    inspectVerticalTimeMark(mark, ctx, targets, markPath);
+    inspectArc(mark, update, ctx, targets, markPath);
 
     if (rawMark.marks !== undefined) {
       collectCompiledTargets(rawMark, ctx, targets);

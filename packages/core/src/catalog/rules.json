@@ -98,7 +98,7 @@
     "summary": "Avoid rainbow and jet color schemes."
   },
   {
-    "applicability": "Specifications declaring explicit color range arrays on discrete color scales or color and fill encodings.",
+    "applicability": "Specifications declaring explicit color range arrays on discrete color scales or color, fill, and stroke encodings.",
     "defaultSeverity": "warning",
     "domain": "perception",
     "expectation": "Every pair of discrete palette colors meets the XVX default separation threshold (CIE deltaE2000 >= 12) under normal vision and simulated color-vision deficiencies.",
@@ -128,7 +128,7 @@
     "id": "multiples/consistent-facet-scales",
     "layer": "spec",
     "profiles": ["analytical", "publication", "strict"],
-    "remediation": "Use shared facet scales (`resolve.scale: shared`) so magnitudes and slopes can be compared across panels without mental rescaling.",
+    "remediation": "Use shared facet scales (`resolve: { scale: { x: \"shared\", y: \"shared\" } }`) so magnitudes and slopes can be compared across panels without mental rescaling.",
     "sources": [
       { "id": "tufte1990", "locator": "Ch. 4", "stance": "supports" },
       { "id": "tufte2001", "locator": "Ch. 8", "stance": "supports" },

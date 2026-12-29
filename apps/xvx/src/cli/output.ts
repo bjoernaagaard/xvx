@@ -74,11 +74,14 @@ export const printDiagnostics = (
   format: "json" | "sarif" | "text",
   toolVersion: string,
   batch: boolean,
-  executionErrors: readonly string[] = []
+  executionErrors: readonly string[] = [],
+  notebookUris?: ReadonlySet<string>
 ) => {
   if (format === "sarif") {
     return Console.log(
-      JSON.stringify(toSarifLog(diagnostics, toolVersion, executionErrors))
+      JSON.stringify(
+        toSarifLog(diagnostics, toolVersion, executionErrors, notebookUris)
+      )
     );
   }
 
