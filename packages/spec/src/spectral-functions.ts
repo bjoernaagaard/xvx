@@ -11,16 +11,7 @@ const yChannelSchema = Schema.Struct({
   axis: Schema.optional(Schema.Json),
   datum: Schema.optional(Schema.Json),
   field: Schema.optional(Schema.Json),
-  value: Schema.optional(Schema.Json),
-});
-
-const layerNodeSchema = Schema.Struct({
-  encoding: Schema.optional(
-    Schema.Struct({
-      y: Schema.optional(Schema.Json),
-    })
-  ),
-  layer: Schema.optional(Schema.Array(Schema.Json)),
+  scale: Schema.optional(Schema.Json),
 });
 
 /** Returns whether a JSON path walks only Vega-Lite view composition nodes from the root. */
@@ -70,18 +61,6 @@ interface ColorEncodingInput {
   readonly type?: string;
 }
 
-interface DualYInput {
-  readonly encoding?: {
-    readonly y?: Schema.Json;
-  };
-  readonly layer?: readonly Schema.Json[];
-  readonly resolve?: {
-    readonly scale?: {
-      readonly y?: string;
-    };
-  };
-}
-
 interface FacetScalesInput {
   readonly encoding?: {
     readonly column?: unknown;
@@ -117,54 +96,26 @@ export const checkPalette = (range: readonly string[]) => {
   ] satisfies IFunctionResult[];
 };
 
-const hasActiveYAxis = (encoding: Schema.Json | undefined) => {
+/** A pixel-valued channel has no scale or axis. */
+export const hasActiveYAxis = (encoding: Schema.Json) => {
   if (!Schema.is(yChannelSchema)(encoding)) {
     return false;
   }
 
-  if (encoding.axis === null || encoding.axis === false) {
+  if (
+    encoding.axis === null ||
+    encoding.axis === false ||
+    encoding.scale === null ||
+    encoding.scale === false
+  ) {
     return false;
   }
 
   return (
     encoding.field !== undefined ||
     encoding.aggregate !== undefined ||
-    encoding.datum !== undefined ||
-    encoding.value !== undefined
+    encoding.datum !== undefined
   );
-};
-
-const layerHasVisibleY = (
-  layer: Schema.Json,
-  inheritedY: Schema.Json | undefined
-) => {
-  const stack: {
-    readonly inherited: Schema.Json | undefined;
-    readonly node: Schema.Json;
-  }[] = [{ inherited: inheritedY, node: layer }];
-
-  while (stack.length > 0) {
-    const current = stack.pop();
-
-    if (current === undefined || !Schema.is(layerNodeSchema)(current.node)) {
-      continue;
-    }
-
-    const ownY =
-      current.node.encoding !== undefined && "y" in current.node.encoding
-        ? current.node.encoding.y
-        : current.inherited;
-
-    if (current.node.layer !== undefined) {
-      for (const child of current.node.layer) {
-        stack.push({ inherited: ownY, node: child });
-      }
-    } else if (hasActiveYAxis(ownY)) {
-      return true;
-    }
-  }
-
-  return false;
 };
 
 /** Spectral function checking discrete color, fill, or stroke ranges for CVD indistinguishability. */
@@ -208,7 +159,7 @@ export const paletteCvdFunction = createRulesetFunction<
 );
 
 /** Spectral function flagging layered specs that resolve independent dual y-axes across two or more y-encoded layers. */
-export const dualYAxisFunction = createRulesetFunction<DualYInput, null>(
+export const dualYAxisFunction = createRulesetFunction<object, null>(
   {
     input: {
       properties: {
@@ -230,18 +181,8 @@ export const dualYAxisFunction = createRulesetFunction<DualYInput, null>(
     },
     options: null,
   },
-  (targetVal, _opts, context) => {
+  (_target, _opts, context) => {
     if (!isVegaLiteViewPath(context.path)) {
-      return [];
-    }
-
-    const inheritedY = targetVal.encoding?.y;
-
-    const layersWithY = (targetVal.layer ?? []).filter((child) =>
-      layerHasVisibleY(child, inheritedY)
-    ).length;
-
-    if (layersWithY < 2) {
       return [];
     }
 

@@ -118,6 +118,46 @@ const isVisitable = (ast: unknown): ast is VisitableExpression =>
   "visit" in ast &&
   Predicate.isFunction(ast["visit"]);
 
+const scaleNameLiteral = Schema.Struct({
+  type: Schema.Literal("Literal"),
+  value: Schema.String,
+});
+
+const domainEdge = Schema.Struct({
+  type: Schema.Literal("CallExpression"),
+  callee: Schema.Struct({ name: Schema.Literal("scale") }),
+  arguments: Schema.Tuple([
+    scaleNameLiteral,
+    Schema.Struct({
+      type: Schema.Literal("MemberExpression"),
+      object: Schema.Struct({
+        type: Schema.Literal("CallExpression"),
+        callee: Schema.Struct({ name: Schema.Literal("domain") }),
+        arguments: Schema.Tuple([scaleNameLiteral]),
+      }),
+      property: Schema.Struct({
+        type: Schema.Literal("Literal"),
+        value: Schema.Literal(0),
+      }),
+    }),
+  ]),
+});
+
+const domainEdgeScale = (pair: ReturnType<typeof resolveMeasureAnchor>) => {
+  if (pair?.anchor.signal === undefined) {
+    return null;
+  }
+
+  const expression = parseExpression(pair.anchor.signal);
+  const { scale } = pair;
+
+  return Schema.is(domainEdge)(expression) &&
+    expression.arguments[0].value === scale &&
+    expression.arguments[1].object.arguments[0].value === scale
+    ? scale
+    : null;
+};
+
 const dynamic = (rule: ProductionRule | undefined) =>
   array(rule).some((entry) => {
     if (entry.signal === undefined) {
@@ -215,11 +255,11 @@ export const barScale = (
     return ctx.raw && ambiguous(first, second, length, ctx) ? null : false;
   }
 
-  if (ctx.raw && [first, second].some(dynamic)) {
-    return null;
-  }
-
   const pair = resolveMeasureAnchor(first, second, ctx);
+
+  if (ctx.raw && [first, second].some(dynamic)) {
+    return domainEdgeScale(pair);
+  }
 
   if (pair === null) {
     return false;

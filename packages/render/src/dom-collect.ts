@@ -1,10 +1,10 @@
 import type { LabelBox } from "@xvx/core";
 
-import type { AuditScope, SvgTextTargetRect, TextLookup } from "./dom-scope.ts";
+import type { AuditScope, SvgTextTargetRect } from "./dom-scope.ts";
 
 export type { TableCellSample } from "./table-collect.ts";
 
-export { collectHtmlLabelBoxes, collectTableCells } from "./table-collect.ts";
+export { collectTableText } from "./table-collect.ts";
 
 export interface RotatedLabelBox extends LabelBox {
   readonly angleDeg: number;
@@ -45,6 +45,7 @@ export interface RawSvgTextRun extends SvgPaint {
   readonly minY: number;
   readonly rect: SvgTextTargetRect;
   readonly signedAngleDeg: number;
+  readonly compoundUse: boolean;
   readonly svgKey: string;
   readonly text: string;
   readonly textAnchor: string;
@@ -213,6 +214,43 @@ export const collectRawSvgTextRuns = (scope: AuditScope) => {
     return items;
   };
 
+  const sliceToRoot = (node: Element, root: Element) => {
+    const ancestors = scope.ancestorsOf(node);
+    const stopIndex = ancestors.indexOf(root);
+
+    return stopIndex === -1 ? ancestors : ancestors.slice(0, stopIndex + 1);
+  };
+
+  const localTransformChain = (node: Element, root: Element) => {
+    let matrix = new DOMMatrix();
+
+    for (const el of sliceToRoot(node, root).toReversed()) {
+      if (el instanceof SVGGraphicsElement) {
+        const transforms = el.transform.baseVal;
+
+        for (let i = 0; i < transforms.length; i += 1) {
+          matrix = matrix.multiply(transforms.getItem(i).matrix);
+        }
+      }
+    }
+
+    return matrix;
+  };
+
+  const targetOpacityOf = (node: Element, root: Element) => {
+    let opacity = 1;
+
+    for (const el of sliceToRoot(node, root)) {
+      const value = Number(getComputedStyle(el).opacity);
+
+      if (Number.isFinite(value)) {
+        opacity *= value;
+      }
+    }
+
+    return opacity;
+  };
+
   const pushRun = (
     hostEl: Element,
     geometryEl: Element,
@@ -229,10 +267,17 @@ export const collectRawSvgTextRuns = (scope: AuditScope) => {
     const svgIndex = ownerSvg === null ? -1 : scope.svgs.indexOf(ownerSvg);
     const style = readInheritedStyle(styleSource, useEl, useTarget);
 
-    const ctm =
+    const baseCtm =
       geometryEl instanceof SVGGraphicsElement
         ? geometryEl.getScreenCTM()
         : null;
+
+    const ctm =
+      baseCtm !== null && useEl !== null && useTarget !== null
+        ? DOMMatrix.fromMatrix(baseCtm).multiply(
+            localTransformChain(styleSource, useTarget)
+          )
+        : baseCtm;
 
     const signedAngleDeg =
       ctm === null ? 0 : (Math.atan2(ctm.b, ctm.a) * 180) / Math.PI;
@@ -248,17 +293,24 @@ export const collectRawSvgTextRuns = (scope: AuditScope) => {
 
     const corners =
       useBBoxCorners && geometryEl instanceof SVGGraphicsElement
-        ? toCorners(geometryEl.getBBox(), ctm, angleDeg)
+        ? toCorners(geometryEl.getBBox(), baseCtm, angleDeg)
         : null;
+
+    const baseOpacity =
+      useTarget === null
+        ? style.fillOpacity
+        : style.fillOpacity * targetOpacityOf(styleSource, useTarget);
 
     const effectiveOpacity = ancestorOpacityOf(
       useEl ?? styleSource,
-      style.fillOpacity
+      baseOpacity
     );
 
     const base: RawSvgTextRun = {
       angleDeg,
       centerX: (rect.left + rect.right) / 2,
+      compoundUse:
+        useTarget !== null && !(useTarget instanceof SVGTextContentElement),
       centerY: (rect.top + rect.bottom) / 2 + window.scrollY,
       elementIndex,
       elementKey: `svg:${elementIndex}`,
@@ -367,7 +419,7 @@ export const collectRawSvgTextRuns = (scope: AuditScope) => {
         run.rect,
         run.text,
         singleRun ? fullText : run.text,
-        singleRun
+        singleRun || run.host instanceof SVGTSpanElement
       );
     }
   };
@@ -390,34 +442,6 @@ export const collectRawSvgTextRuns = (scope: AuditScope) => {
 
   return runs;
 };
-
-/** Browser-executed evaluator that walks each SVG text host up to the document root for HTML background layers. */
-export const collectHtmlAncestorLayers = ({ indices, scope }: TextLookup) =>
-  indices.map((textIndex) => {
-    const element = scope.svgTexts[textIndex] ?? null;
-
-    if (element === null) {
-      return null;
-    }
-
-    const htmlLayers: string[] = [];
-
-    for (const ancestor of scope.boxAncestorsOf(element)) {
-      const style = getComputedStyle(ancestor);
-
-      if (style.backgroundImage !== "none") {
-        return null;
-      }
-
-      const bg = style.backgroundColor;
-
-      if (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") {
-        htmlLayers.unshift(bg);
-      }
-    }
-
-    return htmlLayers;
-  });
 
 /** Browser-executed extractor for the horizontal extent of each audit root. */
 export const collectOverflow = (scope: AuditScope) =>

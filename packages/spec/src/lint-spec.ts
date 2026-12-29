@@ -1,9 +1,9 @@
-import { Document, Ruleset, Spectral } from "@stoplight/spectral-core";
+import { Ruleset, Spectral } from "@stoplight/spectral-core";
 import type { IRuleResult } from "@stoplight/spectral-core";
 import { Json } from "@stoplight/spectral-parsers";
 import { Resolver } from "@stoplight/spectral-ref-resolver";
 import type { Diagnostic, DiagnosticSeverity } from "@xvx/core";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Result } from "effect";
 
 import {
   collectEvaluatedFindings,
@@ -16,7 +16,7 @@ import {
   VEGA_VALIDATION,
   XVX_SPECTRAL_RULESET,
 } from "./ruleset.ts";
-import type { RangeLookup } from "./source-location.ts";
+import { FigureDocument, hasDualYAxis } from "./source-location.ts";
 import { SpecLintError } from "./spec-error.ts";
 import { prepareVegaSource } from "./spec-source.ts";
 import { isVegaLiteSchemePath } from "./spectral-functions.ts";
@@ -38,7 +38,7 @@ const LEGACY_MESSAGE =
   "The bundled Vega 6 schema or runtime could not verify this Vega 5 specification.";
 
 const createDocument = (source: string, uri: string) =>
-  new Document(source, Json, uri);
+  new FigureDocument(source, Json, uri);
 
 type JsonDocument = ReturnType<typeof createDocument>;
 
@@ -110,7 +110,7 @@ const evaluationNotice = (
 const combineEvaluation = <Err>(
   diagnostics: readonly Diagnostic[],
   evaluated: Result.Result<EvaluatedVegaSpec, Err>,
-  doc: RangeLookup,
+  doc: FigureDocument,
   uri: string,
   raw: boolean,
   legacy: boolean
@@ -146,8 +146,10 @@ export const lintVegaLiteSpec = (source: string, uri: string) =>
     const diagnostics = results
       .filter(
         (result) =>
-          result.code !== "color/no-rainbow-palette" ||
-          isVegaLiteSchemePath(result.path)
+          (result.code !== "chart/no-dual-y-axis" ||
+            hasDualYAxis(doc, result.path)) &&
+          (result.code !== "color/no-rainbow-palette" ||
+            isVegaLiteSchemePath(result.path))
       )
       .map((result) => mapSpectralResult(result, uri));
 
@@ -203,9 +205,7 @@ export const lintVegaSpec = (source: string, uri: string) =>
       )
       .map((result) => mapSpectralResult(result, uri));
 
-    const evaluated = yield* Effect.result(
-      runVega(spec, true, Schema.is(Schema.Json)(spec) ? spec : null)
-    );
+    const evaluated = yield* Effect.result(runVega(spec, true));
 
     return yield* combineEvaluation(
       diagnostics,

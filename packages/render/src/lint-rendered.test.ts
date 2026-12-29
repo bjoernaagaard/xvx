@@ -442,10 +442,9 @@ describe("lintRenderedHtml", () => {
         diagnostics.some(
           (item) =>
             item.ruleId === "perception/svg-text-contrast" &&
-            item.outcome === "cantTell" &&
             item.location.selector === "#over-shifted-clip"
         )
-      ).toBe(true);
+      ).toBe(false);
       expect(
         diagnostics.some(
           (item) =>

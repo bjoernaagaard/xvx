@@ -7,6 +7,7 @@ import { Record } from "effect";
 import vegaSchema from "vega/vega-schema.json" with { type: "json" };
 
 import { ordinalPalette, opposingAxes } from "./raw-rules.ts";
+import { indexSourceView } from "./source-location.ts";
 import {
   dualYAxisFunction,
   facetScalesFunction,
@@ -51,7 +52,10 @@ export const XVX_SPECTRAL_RULESET: RulesetDefinition = {
       message: "{{error}}",
       resolved: false,
       severity: "warn",
-      ...Record.singleton("then", { function: dualYAxisFunction }),
+      ...Record.singleton("then", [
+        { function: indexSourceView },
+        { function: dualYAxisFunction },
+      ]),
     },
     "color/no-rainbow-palette": noRainbowPalette,
     "color/palette-cvd-distinguishable": {

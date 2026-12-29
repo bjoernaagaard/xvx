@@ -255,6 +255,7 @@ const isPartOfVerticalTickCluster = (
       other !== sample &&
       other.svgKey === sample.svgKey &&
       isVerticalAxisAngle(other.angleDeg) &&
+      Math.sign(other.signedAngleDeg) === Math.sign(sample.signedAngleDeg) &&
       (Math.abs(other.minY - sample.minY) <= TICK_EDGE_TOLERANCE_PX ||
         Math.abs(other.maxY - sample.maxY) <= TICK_EDGE_TOLERANCE_PX ||
         Math.abs(other.centerY - sample.centerY) <= TICK_EDGE_TOLERANCE_PX)
@@ -348,7 +349,7 @@ export const checkNumericTableCells = (
           alignMeta?.remediation ??
           "Apply `text-align: right` to numeric table columns.",
         location: { selector: cell.selector, uri },
-        message: `Numeric table cell "${cell.text}" is aligned "${cell.textAlign}" instead of right.`,
+        message: `Numeric table cell "${cell.text}" is not right-aligned.`,
         outcome: "failed",
         ruleId: alignId,
         severity: alignMeta?.defaultSeverity ?? "warning",

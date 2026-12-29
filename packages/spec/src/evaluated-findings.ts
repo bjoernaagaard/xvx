@@ -5,12 +5,11 @@ import type {
   DiagnosticSeverity,
   RuleOutcome,
 } from "@xvx/core";
-import type { Schema } from "effect";
 
 import { MAX_PIE_SLICES } from "./compiled-marks.ts";
 import type { ChoroplethTarget } from "./compiled-marks.ts";
-import { locateRawVega, locateVegaLite } from "./source-location.ts";
-import type { RangeLookup } from "./source-location.ts";
+import { locateSource, locateVegaLite } from "./source-location.ts";
+import type { FigureDocument } from "./source-location.ts";
 import type { EvaluatedVegaSpec } from "./vega-eval.ts";
 
 /** Builds a standardized XVX diagnostic using catalog defaults for remediation and expectation. */
@@ -50,7 +49,7 @@ export const incompleteSpecDiagnostic = (uri: string, message: string) =>
 
 const checkBarZeroBaseline = (
   evaluated: EvaluatedVegaSpec,
-  doc: RangeLookup,
+  doc: FigureDocument,
   uri: string,
   raw: boolean
 ) => {
@@ -62,10 +61,8 @@ const checkBarZeroBaseline = (
     const [first] = evaluated.unresolvedBarPaths;
 
     const location = raw
-      ? locateRawVega(doc, evaluated.sourceSpec, uri, [first?.markPath])
-      : locateVegaLite(doc, evaluated.sourceSpec, uri, first?.markName, [
-          ["mark"],
-        ]);
+      ? locateSource(doc, uri, [first?.markPath])
+      : locateVegaLite(doc, uri, first?.markName, [["mark"]]);
 
     diagnostics.push(
       makeSpecDiagnostic(
@@ -81,11 +78,8 @@ const checkBarZeroBaseline = (
 
   for (const bar of evaluated.magnitudeBars) {
     const location = raw
-      ? locateRawVega(doc, evaluated.sourceSpec, uri, [
-          bar.scalePath,
-          bar.markPath,
-        ])
-      : locateVegaLite(doc, evaluated.sourceSpec, uri, bar.markName, [
+      ? locateSource(doc, uri, [bar.scalePath, bar.markPath])
+      : locateVegaLite(doc, uri, bar.markName, [
           ["encoding", bar.axis, "scale"],
           ["encoding", bar.axis],
           ["mark"],
@@ -130,7 +124,7 @@ const checkBarZeroBaseline = (
 
 const checkPieCardinality = (
   evaluated: EvaluatedVegaSpec,
-  doc: RangeLookup,
+  doc: FigureDocument,
   uri: string,
   raw: boolean
 ) => {
@@ -140,11 +134,8 @@ const checkPieCardinality = (
 
   for (const pie of evaluated.pieMarks) {
     const location = raw
-      ? locateRawVega(doc, evaluated.sourceSpec, uri, [
-          pie.dataPath,
-          pie.markPath,
-        ])
-      : locateVegaLite(doc, evaluated.sourceSpec, uri, pie.markName, [
+      ? locateSource(doc, uri, [pie.dataPath, pie.markPath])
+      : locateVegaLite(doc, uri, pie.markName, [
           ["data", "values"],
           ["data"],
           ["mark"],
@@ -187,20 +178,19 @@ const checkPieCardinality = (
 
 const mapDiagnosticsForTarget = (
   map: ChoroplethTarget,
-  sourceSpec: Schema.Json,
-  doc: RangeLookup,
+  doc: FigureDocument,
   uri: string,
   raw: boolean
 ) => {
   const diagnostics: Diagnostic[] = [];
 
   const projLocation = raw
-    ? locateRawVega(doc, sourceSpec, uri, [
+    ? locateSource(doc, uri, [
         map.projectionPath,
         ["config", "projection"],
         map.markPath,
       ])
-    : locateVegaLite(doc, sourceSpec, uri, map.markName, [
+    : locateVegaLite(doc, uri, map.markName, [
         ["projection", "type"],
         ["projection"],
         ["mark"],
@@ -233,8 +223,8 @@ const mapDiagnosticsForTarget = (
 
   if (map.quantitative) {
     const channelLocation = raw
-      ? locateRawVega(doc, sourceSpec, uri, [map.markPath])
-      : locateVegaLite(doc, sourceSpec, uri, map.markName, [
+      ? locateSource(doc, uri, [map.markPath])
+      : locateVegaLite(doc, uri, map.markName, [
           ["encoding", map.channel, "field"],
           ["encoding", "color", "field"],
           ["encoding", "fill", "field"],
@@ -260,7 +250,7 @@ const mapDiagnosticsForTarget = (
 
 const checkCompiledTimeSeries = (
   evaluated: EvaluatedVegaSpec,
-  doc: RangeLookup,
+  doc: FigureDocument,
   uri: string,
   raw: boolean
 ) => {
@@ -269,8 +259,8 @@ const checkCompiledTimeSeries = (
 
   return evaluated.verticalTimeSeriesMarks.map((target) => {
     const location = raw
-      ? locateRawVega(doc, evaluated.sourceSpec, uri, [target.markPath])
-      : locateVegaLite(doc, evaluated.sourceSpec, uri, target.markName, [
+      ? locateSource(doc, uri, [target.markPath])
+      : locateVegaLite(doc, uri, target.markName, [
           ["encoding", "y"],
           ["mark"],
         ]);
@@ -288,7 +278,7 @@ const checkCompiledTimeSeries = (
 /** Converts an evaluated Vega/Vega-Lite spec result into source-located XVX diagnostics. */
 export const collectEvaluatedFindings = (
   evaluated: EvaluatedVegaSpec,
-  doc: RangeLookup,
+  doc: FigureDocument,
   uri: string,
   raw: boolean
 ) => {
@@ -296,7 +286,7 @@ export const collectEvaluatedFindings = (
     ...checkBarZeroBaseline(evaluated, doc, uri, raw),
     ...checkPieCardinality(evaluated, doc, uri, raw),
     ...evaluated.choropleths.flatMap((map) =>
-      mapDiagnosticsForTarget(map, evaluated.sourceSpec, doc, uri, raw)
+      mapDiagnosticsForTarget(map, doc, uri, raw)
     ),
     ...checkCompiledTimeSeries(evaluated, doc, uri, raw),
   ];

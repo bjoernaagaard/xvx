@@ -50,7 +50,6 @@ export interface EvaluatedVegaSpec {
   readonly choropleths: readonly ChoroplethTarget[];
   readonly magnitudeBars: readonly MagnitudeBarCheck[];
   readonly pieMarks: readonly RealizedPieMark[];
-  readonly sourceSpec: Schema.Json;
   readonly unresolvedBarPaths: readonly {
     readonly markName: string | undefined;
     readonly markPath: readonly (number | string)[];
@@ -214,11 +213,7 @@ const buildRootContext = (compiled: Spec, view: View, raw: boolean) => {
 };
 
 /** Runs a validated raw or compiled Vega spec with offline loading and interpreted expressions. */
-export const runVega = (
-  compiled: Spec,
-  raw: boolean,
-  sourceSpec: Schema.Json = null
-) =>
+export const runVega = (compiled: Spec, raw: boolean) =>
   Effect.scoped(
     Effect.gen(function* evaluate() {
       let blockedExternal = false;
@@ -333,8 +328,6 @@ export const runVega = (
         choropleths: targets.choropleths,
         magnitudeBars,
         pieMarks: targets.pieMarks,
-        sourceSpec:
-          sourceSpec ?? (Schema.is(Schema.Json)(compiled) ? compiled : null),
         unresolvedBarPaths: targets.unresolvedBarPaths,
         verticalTimeSeriesMarks: targets.verticalTimeSeriesMarks,
       } satisfies EvaluatedVegaSpec;
@@ -375,9 +368,5 @@ export const evaluateVegaSpec = (source: string) =>
       try: () => compile(topLevelSpec, { logger: logger(None) }).spec,
     });
 
-    return yield* runVega(
-      compiled,
-      false,
-      Schema.is(Schema.Json)(topLevelSpec) ? topLevelSpec : null
-    );
+    return yield* runVega(compiled, false);
   });

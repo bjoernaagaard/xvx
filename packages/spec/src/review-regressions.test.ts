@@ -77,7 +77,7 @@ describe("spec review regressions", () => {
   );
 
   effectTest(
-    "skips GeoJSON point geoshapes, single-y dual layers, concentric rings, zero/hidden slices, and inert payloads while catching stroke palettes and nested raw dual axes",
+    "skips GeoJSON point geoshapes, single-y dual layers, concentric rings, zero-angle slices, and inert payloads while catching stroke palettes and nested raw dual axes",
     Effect.gen(function* checkApplicabilityAndPaths() {
       const pointMap = JSON.stringify({
         data: {
@@ -112,7 +112,7 @@ describe("spec review regressions", () => {
             mark: "line",
           },
           {
-            encoding: { x: { field: "t", type: "temporal" } },
+            encoding: { x: { field: "t", type: "temporal" }, y: { value: 40 } },
             mark: "rule",
           },
         ],
@@ -134,7 +134,7 @@ describe("spec review regressions", () => {
         mark: "arc",
       });
 
-      const zeroAndHiddenPie = JSON.stringify({
+      const zeroAnglePie = JSON.stringify({
         data: {
           values: [
             { k: "1", v: 1 },
@@ -271,16 +271,87 @@ describe("spec review regressions", () => {
         projection: { type: "mercator" },
       });
 
+      const featureCollectionPoints = JSON.stringify({
+        data: {
+          values: [
+            {
+              features: [
+                {
+                  geometry: { coordinates: [0, 0], type: "Point" },
+                  type: "Feature",
+                },
+              ],
+              total: 50,
+              type: "FeatureCollection",
+            },
+          ],
+        },
+        encoding: { color: { field: "total", type: "quantitative" } },
+        mark: "geoshape",
+        projection: { type: "mercator" },
+      });
+
+      const facetLayer = JSON.stringify({
+        data: { values: rows },
+        facet: { column: { field: "k", type: "nominal" } },
+        spec: {
+          layer: [
+            { encoding: { x: { field: "k", type: "nominal" } }, mark: "rule" },
+            {
+              encoding: {
+                x: { field: "k", type: "nominal" },
+                y: {
+                  field: "v",
+                  scale: { domain: [34, 42] },
+                  type: "quantitative",
+                },
+              },
+              mark: "bar",
+            },
+          ],
+        },
+      });
+
+      const namedHconcat = JSON.stringify({
+        hconcat: [
+          {
+            data: { values: rows },
+            encoding: {
+              x: { field: "k", type: "nominal" },
+              y: { field: "v", type: "quantitative" },
+            },
+            mark: "bar",
+            name: "left_panel",
+          },
+          {
+            data: { values: rows },
+            encoding: {
+              x: { field: "k", type: "nominal" },
+              y: {
+                field: "v",
+                scale: { domain: [34, 42] },
+                type: "quantitative",
+              },
+            },
+            mark: "bar",
+            name: "concat_0",
+          },
+        ],
+      });
+
       const results = yield* Effect.all([
         lintVegaLiteSpec(pointMap, "points.vl.json"),
         lintVegaLiteSpec(dualOneY, "one-y.vl.json"),
         lintVegaLiteSpec(radialRings, "rings.vl.json"),
-        lintVegaLiteSpec(zeroAndHiddenPie, "zero-pie.vl.json"),
+        lintVegaLiteSpec(zeroAnglePie, "zero-pie.vl.json"),
         lintVegaLiteSpec(inertMeta, "inert.vl.json"),
         lintVegaLiteSpec(strokePalette, "stroke.vl.json"),
         lintVegaSpec(compiledNestedDual, "nested-dual.vg.json"),
         lintVegaLiteSpec(composed, "composed.vl.json"),
         lintVegaLiteSpec(opacityMap, "opacity-map.vl.json"),
+        lintVegaLiteSpec(featureCollectionPoints, "fc-points.vl.json"),
+        lintVegaLiteSpec(facetLayer, "facet-layer.vl.json"),
+        lintVegaLiteSpec(namedHconcat, "named-hconcat.vl.json"),
       ]);
 
       expect(results[0]).toEqual([]);
@@ -315,6 +386,19 @@ describe("spec review regressions", () => {
         {
           location: { path: "encoding.opacity.field" },
           ruleId: "map/choropleth-normalized",
+        },
+      ]);
+      expect(results[9]).toEqual([]);
+      expect(results[10]).toMatchObject([
+        {
+          location: { path: "spec.layer.1.encoding.y.scale" },
+          ruleId: "chart/bar-zero-baseline",
+        },
+      ]);
+      expect(results[11]).toMatchObject([
+        {
+          location: { path: "hconcat.1.encoding.y.scale" },
+          ruleId: "chart/bar-zero-baseline",
         },
       ]);
     })

@@ -1,6 +1,6 @@
 import { isTransparentColor } from "@xvx/core";
 import { Schema, Predicate } from "effect";
-import { array } from "vega";
+import { array, field } from "vega";
 import type { Scene } from "vega";
 
 export const endpointObjectSchema = Schema.Struct({
@@ -274,7 +274,6 @@ export const partitionPiePanels = (scenes: readonly Scene[]) => {
 };
 
 const ANGLE_EPSILON = 1e-12;
-const AREAL_GEOMETRIES = new Set(["MultiPolygon", "Polygon"]);
 
 const arcItemSchema = Schema.Struct({
   endAngle: Schema.optional(Schema.Finite),
@@ -287,20 +286,17 @@ const arcItemSchema = Schema.Struct({
   strokeWidth: Schema.optional(Schema.Finite),
 });
 
-const hasVisibleArcPaint = (item: typeof arcItemSchema.Type) => {
-  const hasFill =
-    (item.fillOpacity ?? 1) > 0 &&
-    (item.fill === undefined ||
-      (Predicate.isString(item.fill) && !isTransparentColor(item.fill)));
+const hasArcPaint = (paint: Schema.Json | undefined) =>
+  Predicate.isString(paint)
+    ? !isTransparentColor(paint)
+    : Predicate.isObject(paint) && "gradient" in paint;
 
-  const hasStroke =
-    (item.strokeOpacity ?? 1) > 0 &&
+const hasVisibleArcPaint = (item: typeof arcItemSchema.Type) =>
+  ((item.fillOpacity ?? 1) > 0 &&
+    (item.fill === undefined || hasArcPaint(item.fill))) ||
+  ((item.strokeOpacity ?? 1) > 0 &&
     (item.strokeWidth ?? 1) > 0 &&
-    Predicate.isString(item.stroke) &&
-    !isTransparentColor(item.stroke);
-
-  return hasFill || hasStroke;
-};
+    hasArcPaint(item.stroke));
 
 /** Counts realized arc items with a non-zero angular span and visible fill or stroke. */
 export const countVisibleArcSlices = (scene: Scene) =>
@@ -312,62 +308,55 @@ export const countVisibleArcSlices = (scene: Scene) =>
       hasVisibleArcPaint(item)
   ).length;
 
-const geoGeometrySchema = Schema.Struct({
-  geometries: Schema.optional(Schema.Array(Schema.Json)),
-  geometry: Schema.optional(Schema.Json),
-  type: Schema.optional(Schema.String),
-});
+const nonArealGeometry: Schema.Schema<unknown> = Schema.suspend(() =>
+  Schema.Union([
+    Schema.Struct({
+      type: Schema.Literals([
+        "Point",
+        "MultiPoint",
+        "LineString",
+        "MultiLineString",
+      ]),
+    }),
+    Schema.Struct({
+      type: Schema.Literal("Feature"),
+      geometry: nonArealGeometry,
+    }),
+    Schema.Struct({
+      type: Schema.Literal("GeometryCollection"),
+      geometries: Schema.Array(nonArealGeometry),
+    }),
+    Schema.Struct({
+      type: Schema.Literal("FeatureCollection"),
+      features: Schema.Array(nonArealGeometry),
+    }),
+  ])
+);
 
-const collectGeoTypes = (root: Schema.Json, found: Set<string>) => {
-  const stack: Schema.Json[] = [root];
+const isNonArealGeometry = Schema.is(nonArealGeometry);
 
-  while (stack.length > 0) {
-    const current = stack.pop();
-
-    if (current === undefined || !Schema.is(geoGeometrySchema)(current)) {
-      continue;
-    }
-
-    if (current.geometry !== undefined) {
-      stack.push(current.geometry);
-      continue;
-    }
-
-    if (
-      current.type === "GeometryCollection" &&
-      current.geometries !== undefined
-    ) {
-      stack.push(...current.geometries);
-      continue;
-    }
-
-    if (
-      current.type !== undefined &&
-      current.type !== "Feature" &&
-      current.type !== "FeatureCollection"
-    ) {
-      found.add(current.type);
-    }
-  }
-};
-
-/** Returns true when realized geoshape items expose only non-areal geometries (points or lines). */
+/** GeoShape's field accessor reads the scene item, defaulting to its datum. */
 export const hasOnlyNonArealGeometries = (
-  scenes: readonly (Scene | undefined)[]
+  scenes: readonly (Scene | undefined)[],
+  geometryField: Schema.Json | undefined
 ) => {
-  const types = new Set<string>();
+  const geometry = field(
+    Predicate.isString(geometryField) ? geometryField : "datum"
+  );
+
+  let found = false;
 
   for (const scene of scenes) {
     for (const item of scene?.items ?? []) {
-      if ("datum" in item && Schema.is(Schema.Json)(item.datum)) {
-        collectGeoTypes(item.datum, types);
+      if (!isNonArealGeometry(geometry(item))) {
+        return false;
       }
+
+      found = true;
     }
   }
 
-  return (
-    types.size > 0 && ![...types].some((type) => AREAL_GEOMETRIES.has(type))
-  );
+  return found;
 };
 
 const isQuantitativeRule = (

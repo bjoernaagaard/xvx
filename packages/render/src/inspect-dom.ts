@@ -3,81 +3,81 @@ import type { Frame } from "playwright";
 
 import { resolveAuditRoots } from "./audit-roots.ts";
 import {
-  collectHtmlAncestorLayers,
-  collectHtmlLabelBoxes,
   collectOverflow,
   collectRawSvgTextRuns,
-  collectTableCells,
+  collectTableText,
 } from "./dom-collect.ts";
 import type { RotatedLabelBox, SvgPaint } from "./dom-collect.ts";
 import { createAuditScope } from "./dom-scope.ts";
-import type { RawUnderlayCandidate } from "./dom-scope.ts";
+import type { SamplePaint } from "./dom-scope.ts";
 import { collectFigureCandidates } from "./figure-checks.ts";
 import { collectSvgSurfaceStates } from "./svg-underlay.ts";
 
-const resolveSinglePointUnderlay = (
-  candidates: readonly RawUnderlayCandidate[]
-) => {
-  for (const candidate of candidates) {
-    if (candidate.tag === "image" || candidate.tag === "use") {
-      return { kind: "unresolved" as const };
-    }
+const resolvePaintStack = (paints: readonly SamplePaint[]) => {
+  const layers: string[] = [];
+  let uncertain = false;
 
-    if (
-      isTransparentColor(candidate.fill) ||
-      candidate.fillOpacity === 0 ||
-      candidate.effectiveOpacity === 0
-    ) {
+  for (const { color, opacity, overlay, css } of paints) {
+    if (opacity === 0) {
       continue;
     }
 
-    if (candidate.clippedUncertain) {
-      return { kind: "unresolved" as const };
+    const alpha = color === null ? null : getColorAlpha(color);
+
+    if (alpha === 0) {
+      continue;
     }
 
-    const alpha = getColorAlpha(candidate.fill);
+    if (overlay) {
+      if (alpha === 1 && opacity === 1) {
+        return "hidden" as const;
+      }
 
-    const isTranslucentOrPaintServer =
+      uncertain = true;
+      continue;
+    }
+
+    if (
+      uncertain ||
+      color === null ||
       alpha === null ||
-      alpha < 1 ||
-      candidate.fillOpacity < 1 ||
-      candidate.effectiveOpacity < 1;
+      opacity !== 1 ||
+      (!css && alpha < 1)
+    ) {
+      return null;
+    }
 
-    return isTranslucentOrPaintServer
-      ? { kind: "unresolved" as const }
-      : { fill: candidate.fill, kind: "solid" as const };
+    layers.unshift(color);
+
+    if (alpha === 1) {
+      break;
+    }
   }
 
-  return { kind: "none" as const };
+  return uncertain ? null : layers;
 };
 
-const resolveUnderlayPaint = (
-  samplePoints: readonly (readonly RawUnderlayCandidate[])[]
-) => {
-  if (samplePoints.length === 0) {
-    return { kind: "none" as const };
+const visibleBackground = (samples: readonly (readonly SamplePaint[])[]) => {
+  const layers = samples
+    .values()
+    .map(resolvePaintStack)
+    .filter((stack) => stack !== "hidden")
+    .toArray();
+
+  const [first] = layers;
+
+  if (first === undefined || first === null) {
+    return first;
   }
 
-  const resolved = samplePoints.map(resolveSinglePointUnderlay);
-
-  if (resolved.some((entry) => entry.kind === "unresolved")) {
-    return { kind: "unresolved" as const };
-  }
-
-  const [first] = resolved;
-
-  if (first === undefined) {
-    return { kind: "none" as const };
-  }
-
-  const isUniform = resolved.every(
-    (entry) =>
-      entry.kind === first.kind &&
-      (entry.kind !== "solid" ||
-        (first.kind === "solid" && entry.fill === first.fill))
-  );
-
-  return isUniform ? first : { kind: "unresolved" as const };
+  return layers.every(
+    (stack) =>
+      stack !== null &&
+      stack.length === first.length &&
+      stack.every((color, index) => color === first[index])
+  )
+    ? first
+    : null;
 };
 
 export interface SvgTextSample {
@@ -133,58 +133,42 @@ export const inspectRenderedDom = async (
 
     const surfaceStates = await frame.evaluate(collectSvgSurfaceStates, {
       scope,
-      targets: paintedRuns.map(({ elementIndex, rect }) => ({
-        elementIndex,
-        rect,
-      })),
+      targets: paintedRuns.map(
+        ({ elementIndex, rect, corners, compoundUse }) => ({
+          elementIndex,
+          rect,
+          compoundUse,
+          corners,
+        })
+      ),
     });
 
     const visibleRuns = paintedRuns.flatMap((run, index) => {
-      const surface = surfaceStates[index];
+      const backgroundLayers = visibleBackground(surfaceStates[index] ?? []);
 
-      return surface === undefined || surface.hidden ? [] : [{ run, surface }];
-    });
-
-    const ancestorLayers = await frame.evaluate(collectHtmlAncestorLayers, {
-      indices: visibleRuns.map(({ run }) => run.elementIndex),
-      scope,
+      return backgroundLayers === undefined ? [] : [{ run, backgroundLayers }];
     });
 
     const svgTexts: SvgTextSample[] = visibleRuns.map(
-      ({ run, surface }, index) => {
-        const htmlLayers = ancestorLayers[index] ?? null;
-        const underlay = resolveUnderlayPaint(surface.samplePoints);
-        let backgroundLayers: readonly string[] | null = htmlLayers;
-
-        if (underlay.kind === "unresolved") {
-          backgroundLayers = null;
-        } else if (underlay.kind === "solid") {
-          backgroundLayers =
-            htmlLayers === null
-              ? [underlay.fill]
-              : [...htmlLayers, underlay.fill];
-        }
-
-        return {
-          angleDeg: run.angleDeg,
-          backgroundLayers,
-          centerX: run.centerX,
-          centerY: run.centerY,
-          fill: run.fill,
-          fontSizePx: run.fontSizePx,
-          fontWeight: run.fontWeight,
-          foregroundOpacity: run.foregroundOpacity,
-          hasStroke: hasVisibleStrokePaint(run),
-          id: run.id,
-          inTickGroup: run.inTickGroup,
-          maxY: run.maxY,
-          minY: run.minY,
-          signedAngleDeg: run.signedAngleDeg,
-          svgKey: run.svgKey,
-          text: run.text,
-          textAnchor: run.textAnchor,
-        };
-      }
+      ({ run, backgroundLayers }) => ({
+        angleDeg: run.angleDeg,
+        backgroundLayers,
+        centerX: run.centerX,
+        centerY: run.centerY,
+        fill: run.fill,
+        fontSizePx: run.fontSizePx,
+        fontWeight: run.fontWeight,
+        foregroundOpacity: run.foregroundOpacity,
+        hasStroke: hasVisibleStrokePaint(run),
+        id: run.id,
+        inTickGroup: run.inTickGroup,
+        maxY: run.maxY,
+        minY: run.minY,
+        signedAngleDeg: run.signedAngleDeg,
+        svgKey: run.svgKey,
+        text: run.text,
+        textAnchor: run.textAnchor,
+      })
     );
 
     const svgBoxes: RotatedLabelBox[] = visibleRuns.map(({ run }, index) => {
@@ -206,7 +190,10 @@ export const inspectRenderedDom = async (
         : { ...base, corners: run.corners };
     });
 
-    const rawHtmlBoxes = await frame.evaluate(collectHtmlLabelBoxes, scope);
+    const { boxes: rawHtmlBoxes, cells: tableCells } = await frame.evaluate(
+      collectTableText,
+      scope
+    );
 
     const htmlBoxes: RotatedLabelBox[] = rawHtmlBoxes.map((box) => ({
       ...box,
@@ -214,7 +201,6 @@ export const inspectRenderedDom = async (
     }));
 
     const boxes = [...svgBoxes, ...htmlBoxes];
-    const tableCells = await frame.evaluate(collectTableCells, scope);
     const overflow = await frame.evaluate(collectOverflow, scope);
     const candidates = await frame.evaluate(collectFigureCandidates, scope);
     const labelledSvgKeys = new Set(svgTexts.map((sample) => sample.svgKey));

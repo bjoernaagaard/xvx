@@ -1,5 +1,6 @@
 import { createRulesetFunction } from "@stoplight/spectral-core";
 import { Predicate, Schema } from "effect";
+import { field } from "vega";
 import type { Scope } from "vega";
 
 import { checkPalette } from "./spectral-functions.ts";
@@ -36,7 +37,6 @@ const scaleEntrySchema = Schema.Struct({
 });
 
 const scopeNodeSchema = Schema.Struct({
-  marks: Schema.optional(Schema.Array(Schema.Json)),
   scales: Schema.optional(Schema.Array(Schema.Json)),
 });
 
@@ -60,23 +60,13 @@ const collectVisibleScales = (
   path: readonly (string | number)[]
 ) => {
   const scaleTypes = new Map<string, string>();
-  let current: Schema.Json | undefined = root;
+  recordNodeScales(root, scaleTypes);
 
-  recordNodeScales(current, scaleTypes);
+  for (let length = 2; length <= path.length; length += 2) {
+    const scope = field(path.slice(0, length).join("."))(root);
 
-  for (let index = 0; index < path.length; index += 2) {
-    if (
-      current === undefined ||
-      !Schema.is(scopeNodeSchema)(current) ||
-      current.marks === undefined
-    ) {
-      break;
-    }
-
-    current = current.marks[Number(path[index + 1])];
-
-    if (current !== undefined) {
-      recordNodeScales(current, scaleTypes);
+    if (Schema.is(Schema.Json)(scope)) {
+      recordNodeScales(scope, scaleTypes);
     }
   }
 

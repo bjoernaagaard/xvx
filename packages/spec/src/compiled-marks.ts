@@ -52,6 +52,7 @@ const compiledMarkSchema = Schema.Struct({
   transform: Schema.optional(
     Schema.Array(
       Schema.Struct({
+        field: Schema.optional(Schema.Json),
         projection: Schema.optional(Schema.String),
         type: Schema.optional(Schema.String),
       })
@@ -216,38 +217,34 @@ const inspectChoroplethMark = (
   }
 
   const geoTransform = decoded.transform?.find(
-    (entry) => entry.type === "geoshape"
+    ({ type }) => type === "geoshape"
   );
 
-  const isGeoMark =
-    (!ctx.raw && hasStyle(decoded.style, "geoshape")) ||
-    geoTransform !== undefined;
-
-  if (!isGeoMark) {
+  if (
+    geoTransform === undefined &&
+    (ctx.raw || !hasStyle(decoded.style, "geoshape"))
+  ) {
     return;
   }
 
   const update = decoded.encode?.update;
 
-  if (!hasGeoAreaEncoding(update) || hasOnlyNonArealGeometries(ctx.scenes)) {
+  if (
+    !hasGeoAreaEncoding(update) ||
+    hasOnlyNonArealGeometries(ctx.scenes, geoTransform?.field)
+  ) {
     return;
   }
 
   const projName = geoTransform?.projection ?? "projection";
   const projType = ctx.projections.get(projName);
 
-  const { channel, quantitative } = classifyQuantitativeFill(
-    update,
-    ctx.scales
-  );
-
   targets.choropleths.push({
-    channel,
+    ...classifyQuantitativeFill(update, ctx.scales),
     markName: decoded.name,
     markPath,
     mercator: projType === "mercator",
     projectionPath: ctx.projectionPaths.get(projName),
-    quantitative,
     unresolvedProjection: projType === null,
   });
 };

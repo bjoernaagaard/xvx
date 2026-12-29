@@ -6,6 +6,10 @@ export interface AuditScope {
   readonly ancestorsOf: (element: Element) => readonly Element[];
   /** Like `ancestorsOf`, without `display: contents` elements, whose background, opacity, and clipping never apply. */
   readonly boxAncestorsOf: (element: Element) => readonly Element[];
+  readonly clipToOverflow: (
+    element: Element,
+    rect: SvgTextTargetRect
+  ) => SvgTextTargetRect | null;
   readonly findById: (from: Element, id: string) => Element | null;
   readonly isInRoots: (element: Element) => boolean;
   readonly queryAll: (selector: string) => readonly Element[];
@@ -13,19 +17,14 @@ export interface AuditScope {
   readonly selectorOf: (element: Element) => string;
   readonly svgTexts: readonly Element[];
   readonly svgs: readonly Element[];
+  readonly trees: readonly (Document | ShadowRoot)[];
 }
 
-export interface TextLookup {
-  readonly indices: readonly number[];
-  readonly scope: AuditScope;
-}
-
-export interface RawUnderlayCandidate {
-  readonly clippedUncertain: boolean;
-  readonly effectiveOpacity: number;
-  readonly fill: string;
-  readonly fillOpacity: number;
-  readonly tag: string;
+export interface SamplePaint {
+  readonly color: string | null;
+  readonly opacity: number;
+  readonly overlay: boolean;
+  readonly css: boolean;
 }
 
 export interface SvgTextTargetRect {
@@ -35,16 +34,13 @@ export interface SvgTextTargetRect {
   readonly top: number;
 }
 
-export interface RawSurfaceInspection {
-  readonly hidden: boolean;
-  readonly samplePoints: readonly (readonly RawUnderlayCandidate[])[];
-}
-
 export interface SurfaceLookup {
   readonly scope: AuditScope;
   readonly targets: readonly {
     readonly elementIndex: number;
     readonly rect: SvgTextTargetRect;
+    readonly corners: readonly (readonly [number, number])[] | undefined;
+    readonly compoundUse: boolean;
   }[];
 }
 
@@ -102,6 +98,45 @@ export const createAuditScope = (roots: readonly Element[]) => {
       ancestorsOf(element).filter(
         (ancestor) => getComputedStyle(ancestor).display !== "contents"
       ),
+    clipToOverflow: (element, rect) => {
+      let { bottom, left, right, top } = rect;
+
+      for (const ancestor of ancestorsOf(element)) {
+        if (
+          ancestor === document.body ||
+          ancestor === document.documentElement
+        ) {
+          continue;
+        }
+
+        const style = getComputedStyle(ancestor);
+
+        if (
+          style.display === "contents" ||
+          (style.overflowX === "visible" && style.overflowY === "visible")
+        ) {
+          continue;
+        }
+
+        const box = ancestor.getBoundingClientRect();
+
+        if (style.overflowX !== "visible") {
+          left = Math.max(left, box.left);
+          right = Math.min(right, box.right);
+        }
+
+        if (style.overflowY !== "visible") {
+          top = Math.max(top, box.top);
+          bottom = Math.min(bottom, box.bottom);
+        }
+
+        if (right <= left || bottom <= top) {
+          return null;
+        }
+      }
+
+      return { bottom, left, right, top };
+    },
     findById: (from, id) => {
       const selector = `#${CSS.escape(id)}`;
       const tree = trees.find((candidate) => candidate === from.getRootNode());
@@ -118,5 +153,6 @@ export const createAuditScope = (roots: readonly Element[]) => {
         .join(" >>> "),
     svgTexts: queryAll("svg text, svg use"),
     svgs: queryAll("svg"),
+    trees,
   } satisfies AuditScope;
 };
