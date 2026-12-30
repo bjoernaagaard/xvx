@@ -4,6 +4,25 @@ All notable changes to XVX are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.3] - 2026-12-30
+
+### Fixed
+
+- **Core CVD math & CLI SARIF reporting (`@xvx/core`, `xvx-lint`, `#11`, `#14`, `#15`):**
+  - Applied `culori`'s Machado (2009) color-vision-deficiency filters in linear-light RGB (`lrgb`) instead of gamma-encoded sRGB before computing CIEDE2000 distances.
+  - Added `encoding.stroke` to Vega-Lite CVD palette checks, guarded view-level Spectral rules against inert payloads (`data.values`, `datasets`, `usermeta`), and updated `multiples/consistent-facet-scales` remediation to valid Vega-Lite JSON (`"resolve": {"scale": {"x": "shared", "y": "shared"}}`).
+  - Emitted a schema-valid failed SARIF 2.1.0 invocation (`executionSuccessful: false` with `toolExecutionNotifications`) when a lone input exits `3`, and carried notebook cell fragments in a dedicated `location.fragment` field so literal filenames containing `#cell=...` are percent-encoded properly.
+- **Spec mark accuracy & verified source paths (`@xvx/spec`, `#12`, `#13`, `#15`):**
+  - Checked histogram count axes independently from binned axes, required `anchor.value === 0` so constant datum intervals are not misclassified as magnitude bars, verified domain-driven raw Vega bar anchors against realized scale ranges, and updated local-scale remediation wording when data is inline.
+  - Required realized areal GeoJSON geometry (`Polygon`/`MultiPolygon`) for choropleth rules, required two or more layers with enabled y-axes for Vega-Lite dual-axis warnings, resolved inherited ancestor scales in nested raw Vega groups, and counted only visible non-zero-angle arc slices with angular data encoding.
+  - Verified evaluated spec diagnostic paths via Spectral's `Document.getRangeForJsonPath`, falling back to file-level `{ uri }` rather than emitting nonexistent root paths.
+- **Rendered SVG, table, and frame safety (`@xvx/render`, `#5`–`#10`):**
+  - Added 5-point SVG surface sampling, `isPointInStroke` support (ignoring zero-width strokes), overflow/clip/occlusion exclusion for invisible SVG text, and honest `cantTell` abstention whenever overlapping sibling/nested SVGs (such as layered Plotly figures), partial stripes, gradients/images/`<use>`, mixed `<tspan>` runs, or uncertain clip-paths prevent reliable contrast measurement.
+  - Applied `getScreenCTM()` screen scaling for the WCAG large-text threshold, opacity-aware remediation wording for translucent text, and extra decimal precision at contrast boundaries.
+  - Applied 4-corner SAT overlap filtering from `0.5°` (omitting inflated AABB `px²` on rotated overlaps), measured leaf `<tspan>` boxes for multi-line labels, and emitted `cantTell` on horizontally aligned rows of vertical labels instead of library-specific tick heuristics.
+  - Measured visible `Range.getClientRects()` clipped by `overflow: hidden/clip` for HTML table headers, excluded hidden/transparent descendants from numeric cells, resolved controlling block `text-align`/`direction` (RTL-aware) and `tabular-nums`, and emitted `cantTell` on flex/grid/floated/positioned/mixed-alignment cells.
+  - Detached and restored writable `window.axe` on child frames during `Page` audits and enabled native `axe-core` `frame-tested` so locked child frames report `a11y/frame-tested` `cantTell`.
+
 ## [0.3.2] - 2026-12-28
 
 ### Added
