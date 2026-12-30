@@ -263,4 +263,123 @@ describe("lintRenderedPage caller window.axe", () => {
       );
     })
   );
+
+  effectTest(
+    "restores child-frame window.axe on page audits (including empty and newPage failures) and emits cantTell for locked child frames",
+    Effect.gen(function* checkChildFrames() {
+      const childBody = `<button></button><table><thead><tr><th>Revenue</th></tr></thead><tbody><tr><td>1.00</td></tr></tbody></table>`;
+      const pageBody = iframe("child", childBody);
+
+      const page = yield* openPage(pageBody);
+      const child = yield* getFrame(page, "child");
+
+      yield* Effect.promise(async () => {
+        await page.evaluate(
+          `window.original = { owner: "caller" }; window.axe = window.original;`
+        );
+        await child.evaluate(
+          `window.original = { owner: "child" }; window.axe = window.original;`
+        );
+      });
+
+      const pageDiagnostics = yield* audit(page);
+
+      expect(
+        pageDiagnostics.some((item) => item.ruleId === "a11y/button-name")
+      ).toBe(true);
+      expect(
+        yield* Effect.promise(
+          async () => await page.evaluate("window.axe === window.original")
+        )
+      ).toBe(true);
+      expect(
+        yield* Effect.promise(
+          async () => await child.evaluate("window.axe === window.original")
+        )
+      ).toBe(true);
+
+      const emptyPage = yield* openPage(pageBody);
+      const emptyChild = yield* getFrame(emptyPage, "child");
+
+      yield* audit(emptyPage);
+      expect(
+        yield* Effect.promise(
+          async () => await emptyChild.evaluate("'axe' in window")
+        )
+      ).toBe(false);
+
+      const lockedPage = yield* openPage(pageBody);
+      const lockedChild = yield* getFrame(lockedPage, "child");
+
+      yield* Effect.promise(async () => {
+        await lockedPage.evaluate(
+          `window.original = { owner: "caller" }; window.axe = window.original;`
+        );
+        await lockedChild.evaluate(
+          `window.original = { owner: "locked" }; Object.defineProperty(window, "axe", { value: window.original });`
+        );
+      });
+
+      const lockedDiagnostics = yield* audit(lockedPage);
+
+      expect(
+        lockedDiagnostics.some(
+          (item) =>
+            item.ruleId === "a11y/frame-tested" && item.outcome === "cantTell"
+        )
+      ).toBe(true);
+      expect(
+        yield* Effect.promise(
+          async () =>
+            await lockedPage.evaluate("window.axe === window.original")
+        )
+      ).toBe(true);
+      expect(
+        yield* Effect.promise(
+          async () =>
+            await lockedChild.evaluate("window.axe === window.original")
+        )
+      ).toBe(true);
+
+      const shortcutPage = yield* Effect.acquireRelease(
+        Effect.promise(async () => {
+          const next = await browser.newPage();
+          await next.setContent(wrap(pageBody));
+
+          return next;
+        }),
+        (next) =>
+          Effect.promise(async () => {
+            await next.close();
+          })
+      );
+
+      const shortcutChild = yield* getFrame(shortcutPage, "child");
+
+      yield* Effect.promise(async () => {
+        await shortcutPage.evaluate(
+          `window.original = { owner: "caller" }; window.axe = window.original;`
+        );
+        await shortcutChild.evaluate(
+          `window.original = { owner: "child" }; window.axe = window.original;`
+        );
+      });
+
+      const shortcutError = yield* audit(shortcutPage).pipe(Effect.flip);
+
+      expect(shortcutError._tag).toBe("RenderLintError");
+      expect(
+        yield* Effect.promise(
+          async () =>
+            await shortcutPage.evaluate("window.axe === window.original")
+        )
+      ).toBe(true);
+      expect(
+        yield* Effect.promise(
+          async () =>
+            await shortcutChild.evaluate("window.axe === window.original")
+        )
+      ).toBe(true);
+    })
+  );
 });

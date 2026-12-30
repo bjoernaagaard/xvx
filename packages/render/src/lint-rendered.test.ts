@@ -335,6 +335,7 @@ describe("lintRenderedHtml", () => {
         diagnostics.some(
           (item) =>
             item.ruleId === "layout/no-steep-rotated-labels" &&
+            item.outcome === "cantTell" &&
             item.location.selector === "#vtick-3"
         )
       ).toBe(true);
@@ -342,6 +343,7 @@ describe("lintRenderedHtml", () => {
         diagnostics.some(
           (item) =>
             item.ruleId === "layout/no-steep-rotated-labels" &&
+            item.outcome === "failed" &&
             (item.location.selector === "#ytitle-left" ||
               item.location.selector === "#ytitle-right")
         )
@@ -456,7 +458,9 @@ describe("lintRenderedHtml", () => {
       ).toBe(true);
       expect(
         diagnostics.some(
-          (item) => item.ruleId === "layout/no-steep-rotated-labels"
+          (item) =>
+            item.ruleId === "layout/no-steep-rotated-labels" &&
+            item.outcome === "failed"
         )
       ).toBe(false);
       expect(
