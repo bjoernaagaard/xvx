@@ -1,6 +1,6 @@
 {
   "name": "xvx-lint",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Agent-first linter for data figures: Vega-Lite, raw Vega, Jupyter notebooks, HTML, tables, SVG, and Playwright",
   "keywords": [
     "accessibility",
