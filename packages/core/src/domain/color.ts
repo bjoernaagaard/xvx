@@ -4,8 +4,10 @@ import {
   filterDeficiencyDeuter,
   filterDeficiencyProt,
   filterDeficiencyTrit,
+  lrgb,
   parse,
 } from "culori";
+import type { Color as CuloriColor, Rgb } from "culori";
 
 export interface ContrastMetrics {
   readonly apcaLc: number;
@@ -24,6 +26,12 @@ const DEFICIENCIES = [
   { filter: filterDeficiencyDeuter(1), name: "deuteranopia" as const },
   { filter: filterDeficiencyTrit(1), name: "tritanopia" as const },
 ];
+
+// Upstream: Culori hardcodes rgb, so label linear channels as rgb only for the matrix multiplication. https://raw.githubusercontent.com/Evercoder/culori/v4.0.2/src/deficiency.js
+const simulate = (color: CuloriColor, filter: (rgb: Rgb) => Rgb) => ({
+  ...filter({ ...lrgb(color), mode: "rgb" }),
+  mode: "lrgb" as const,
+});
 
 const ciede2000 = differenceCiede2000();
 
@@ -141,7 +149,10 @@ export const findIndistinguishablePalettePairs = (
       }
 
       for (const { filter, name } of DEFICIENCIES) {
-        const delta = ciede2000(filter(entryA.parsed), filter(entryB.parsed));
+        const delta = ciede2000(
+          simulate(entryA.parsed, filter),
+          simulate(entryB.parsed, filter)
+        );
 
         if (delta < minDeltaE2000) {
           issues.push({

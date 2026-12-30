@@ -15,6 +15,7 @@ import {
 } from "./ruleset.ts";
 import { SpecLintError } from "./spec-error.ts";
 import { prepareVegaSource } from "./spec-source.ts";
+import { isViewPath } from "./spectral-functions.ts";
 import { evaluateVegaSpec, runVega } from "./vega-eval.ts";
 import type { EvaluatedVegaSpec } from "./vega-eval.ts";
 
@@ -372,9 +373,14 @@ export const lintVegaLiteSpec = (source: string, uri: string) =>
   Effect.gen(function* lintSpec() {
     const results = yield* runSpectral(source, uri, liteChecks);
 
-    const diagnostics: Diagnostic[] = results.map((result) =>
-      mapSpectralResult(result, uri)
-    );
+    const diagnostics = results
+      .filter(
+        ({ code, path }) =>
+          code !== "color/no-rainbow-palette" ||
+          path[0] === "config" ||
+          isViewPath(path.slice(0, path.lastIndexOf("encoding")))
+      )
+      .map((result) => mapSpectralResult(result, uri));
 
     const evaluated = yield* Effect.result(evaluateVegaSpec(source));
 

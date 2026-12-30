@@ -18,7 +18,7 @@ export const CLI_DIAGNOSTICS = {
     "[WARNING/failed] multiples/consistent-facet-scales (facets-fail.vl.json:16)",
     "  Faceted or repeated small multiples use independent y-axis scaling.",
     "  Why: Small multiples share aligned quantitative axes unless differing units are explicitly communicated.",
-    "  Fix: Use shared facet scales (`resolve.scale: shared`) so magnitudes and slopes can be compared across panels without mental rescaling.",
+    '  Fix: Share scales across panels so magnitudes and slopes are comparable: `"resolve": {"scale": {"x": "shared", "y": "shared"}}`.',
     "  Ref: Tufte (1990), Ch. 4; Tufte (2001), Ch. 8; Cleveland (1994), Ch. 3; Wilke (2019), Ch. 21",
   ].join("\n"),
 } as const;

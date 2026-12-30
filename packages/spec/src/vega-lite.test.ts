@@ -7,6 +7,37 @@ import { lintVegaLiteSpec } from "./lint-spec.ts";
 
 describe("lintVegaLiteSpec", () => {
   effectTest(
+    "checks stroke palettes in composed views but skips chart-like data and metadata",
+    Effect.gen(function* strokePalette() {
+      const stroke = {
+        field: "series",
+        scale: { range: ["#112233", "#112233"] },
+        type: "nominal",
+      };
+
+      const inert = {
+        encoding: { stroke, color: { scale: { scheme: "rainbow" } } },
+        layer: [{ mark: "point" }, { mark: "line" }],
+        resolve: { scale: { y: "independent" } },
+      };
+
+      const spec = {
+        data: { values: [{ series: "A", ...inert }, { series: "B" }] },
+        datasets: { other: [inert] },
+        hconcat: [{ mark: "point", encoding: { stroke } }],
+        usermeta: { spec: inert },
+      };
+
+      const results = yield* lintVegaLiteSpec(JSON.stringify(spec), "a.json");
+
+      expect(results.map((item) => item.location.path)).toEqual([
+        "hconcat.0.encoding.stroke",
+      ]);
+      expect(results[0]?.ruleId).toBe("color/palette-cvd-distinguishable");
+    })
+  );
+
+  effectTest(
     "flags truncated bar charts including conditional color, bin_total field name, unstacked, and layered bars",
     Effect.gen(function* checkTruncatedBars() {
       const conditionalBar = JSON.stringify({

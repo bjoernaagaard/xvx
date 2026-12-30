@@ -53,7 +53,25 @@ export const checkPalette = (range: readonly string[]) => {
   ] satisfies IFunctionResult[];
 };
 
-/** Spectral function checking discrete color or fill ranges for CVD indistinguishability. */
+const VIEW_ARRAYS = ["layer", "hconcat", "vconcat", "concat"];
+
+/** Spectral targets for the root and composed Vega-Lite views. */
+export const VIEW_CONTAINERS = [
+  "$",
+  "$..spec",
+  ...VIEW_ARRAYS.map((key) => `$..${key}[*]`),
+];
+
+/** Excludes lookalike views nested inside data or metadata. */
+export const isViewPath = (path: readonly (string | number)[]) =>
+  path.every(
+    (key) =>
+      key === "spec" ||
+      VIEW_ARRAYS.includes(String(key)) ||
+      /^\d+$/u.test(String(key))
+  );
+
+/** Checks discrete color, fill, and stroke ranges for CVD indistinguishability. */
 export const paletteCvdFunction = createRulesetFunction<
   ColorEncodingInput,
   null
@@ -79,8 +97,9 @@ export const paletteCvdFunction = createRulesetFunction<
     },
     options: null,
   },
-  (targetVal) => {
+  (targetVal, _opts, { path }) => {
     if (
+      !isViewPath(path.slice(0, -2)) ||
       targetVal.type === "quantitative" ||
       targetVal.type === "temporal" ||
       targetVal.scale?.range === undefined
@@ -115,14 +134,19 @@ export const dualYAxisFunction = createRulesetFunction<DualYInput, null>(
     },
     options: null,
   },
-  (_targetVal, _opts, context) =>
-    [
+  (_targetVal, _opts, context) => {
+    if (!isViewPath(context.path)) {
+      return [];
+    }
+
+    return [
       {
         message:
           "Layered chart resolves independent dual y-axes ('resolve.scale.y: independent').",
         path: [...context.path, "resolve", "scale", "y"],
       },
-    ] satisfies IFunctionResult[]
+    ] satisfies IFunctionResult[];
+  }
 );
 
 /** Spectral function flagging faceted or repeated small multiples with independent scales. */
@@ -154,7 +178,7 @@ export const facetScalesFunction = createRulesetFunction<
       targetVal.encoding?.row !== undefined ||
       targetVal.encoding?.column !== undefined;
 
-    if (!isSmallMultiple) {
+    if (!isSmallMultiple || !isViewPath(context.path)) {
       return [];
     }
 

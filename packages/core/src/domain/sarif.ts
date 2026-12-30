@@ -14,23 +14,12 @@ import type { Diagnostic } from "./diagnostic.ts";
 const SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json";
 const SARIF_VERSION = "2.1.0" as const;
 
-const CELL_FRAGMENT = /#cell=\d+&output=\d+$/u;
-
-const encodeArtifactUri = (uri: string) => {
-  const fragment = CELL_FRAGMENT.exec(uri)?.[0] ?? "";
-
-  const path = uri
-    .slice(0, uri.length - fragment.length)
-    .split("/")
-    .map(encodeURIComponent)
-    .join("/");
-
-  return `${path}${fragment}`;
-};
-
 const toSarifResult = (item: Diagnostic) => {
+  const { uri, fragment = "" } = item.location;
+  const path = uri.split("/").map(encodeURIComponent).join("/");
+
   const physicalLocation: PhysicalLocation = {
-    artifactLocation: { uri: encodeArtifactUri(item.location.uri) },
+    artifactLocation: { uri: `${path}${fragment}` },
   };
 
   if (item.location.line !== undefined) {

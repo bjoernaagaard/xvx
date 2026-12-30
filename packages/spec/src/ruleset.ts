@@ -11,16 +11,8 @@ import {
   dualYAxisFunction,
   facetScalesFunction,
   paletteCvdFunction,
+  VIEW_CONTAINERS,
 } from "./spectral-functions.ts";
-
-const VIEW_CONTAINERS = [
-  "$",
-  "$..layer[*]",
-  "$..hconcat[*]",
-  "$..vconcat[*]",
-  "$..concat[*]",
-  "$..spec",
-];
 
 const noRainbowPalette = {
   description:
@@ -28,8 +20,8 @@ const noRainbowPalette = {
   given: [
     "$..encoding..scale.scheme",
     "$..encoding..scale.scheme.name",
-    "$..config..scheme",
-    "$..config..scheme.name",
+    "$.config..scheme",
+    "$.config..scheme.name",
   ],
   message:
     "Avoid rainbow/jet scheme '{{value}}'; use a perceptually uniform scale (e.g., viridis, cividis, or ColorBrewer sequential/diverging).",
@@ -57,7 +49,7 @@ export const XVX_SPECTRAL_RULESET: RulesetDefinition = {
     "color/palette-cvd-distinguishable": {
       description:
         "Explicit categorical color ranges should stay separable under color-vision deficiencies.",
-      given: ["$..encoding.color", "$..encoding.fill"],
+      given: ["$..encoding.color", "$..encoding.fill", "$..encoding.stroke"],
       message: "{{error}}",
       resolved: false,
       severity: "warn",

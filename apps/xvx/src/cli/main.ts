@@ -12,7 +12,7 @@ import { BatchFailedError } from "./batch-failed-error.ts";
 import { InputError, resolveInput, validateStdin } from "./input.ts";
 import { LintFailedError } from "./lint-failed-error.ts";
 import {
-  omitSourcePosition,
+  atNotebookOutput,
   readFigurePayload,
   readNotebookFigures,
   reportRasterFigure,
@@ -180,12 +180,7 @@ const checkCommand = Command.make(
               ? wrapFragment("Notebook output", payload)
               : payload;
 
-          const found = yield* checkFigure(
-            { content, format: figure.format },
-            uri
-          );
-
-          return found.map(omitSourcePosition);
+          return yield* checkFigure({ content, format: figure.format }, uri);
         });
 
       const checkNotebook = (content: string, uri: string) =>
@@ -195,9 +190,14 @@ const checkCommand = Command.make(
           const results = yield* pipe(
             figures,
             Effect.forEach((figure) => {
-              const figureUri = `${uri}#cell=${figure.cell}&output=${figure.output}`;
+              const fragment = `#cell=${figure.cell}&output=${figure.output}`;
+              const figureUri = `${uri}${fragment}`;
+
+              const location =
+                format === "sarif" ? { uri, fragment } : { uri: figureUri };
 
               return checkSavedFigure(figure, figureUri).pipe(
+                Effect.map((items) => items.map(atNotebookOutput(location))),
                 Effect.catch(recordFailure(figureUri))
               );
             })
@@ -228,7 +228,8 @@ const checkCommand = Command.make(
       if (
         diagnostics.length > 0 ||
         executionErrors.length === 0 ||
-        (batch && format !== "text")
+        format === "sarif" ||
+        (batch && format === "json")
       ) {
         yield* printDiagnostics(
           diagnostics,

@@ -4,7 +4,7 @@ import {
   formatRuleCitations,
   getRuleMetadata,
 } from "@xvx/core";
-import type { Diagnostic } from "@xvx/core";
+import type { Diagnostic, DiagnosticLocation } from "@xvx/core";
 import { Effect, Predicate, Result, Schema, Struct } from "effect";
 
 import { InputError } from "./input.ts";
@@ -221,12 +221,16 @@ export const readFigurePayload = ({ format, value }: NotebookFigure) =>
     return payload;
   });
 
-/** Drops line and column, which point into the extracted payload rather than the notebook file. */
-export const omitSourcePosition = (item: Diagnostic) =>
-  ({
-    ...item,
-    location: Struct.omit(item.location, ["column", "line"]),
-  }) satisfies Diagnostic;
+/** Locates the saved output, dropping line and column within the extracted payload. */
+export const atNotebookOutput =
+  (location: DiagnosticLocation) => (item: Diagnostic) =>
+    ({
+      ...item,
+      location: {
+        ...Struct.omit(item.location, ["column", "line"]),
+        ...location,
+      },
+    }) satisfies Diagnostic;
 
 /** Reports an output that saved only pixels, so no engine can inspect its labels. */
 export const reportRasterFigure = (uri: string) => {
