@@ -114,31 +114,26 @@ const mergeIntervals = (raw: AngleInterval[]) => {
   return merged;
 };
 
-const panelIntervals = (scene: Scene) => {
-  const raw: AngleInterval[] = [];
+const panelSlices = (scene: Scene) => {
+  const slices: AngleInterval[] = [];
 
   for (const item of scene.items) {
-    const a: unknown = "startAngle" in item ? item.startAngle : undefined;
-    const b: unknown = "endAngle" in item ? item.endAngle : undefined;
+    const a = "startAngle" in item ? item.startAngle : 0;
+    const b = "endAngle" in item ? item.endAngle : 0;
 
     if (
-      !Predicate.isNumber(a) ||
-      !Predicate.isNumber(b) ||
-      !Number.isFinite(a) ||
-      !Number.isFinite(b)
+      item.opacity !== 0 &&
+      Predicate.isNumber(a) &&
+      Predicate.isNumber(b) &&
+      Number.isFinite(a) &&
+      Number.isFinite(b) &&
+      a !== b
     ) {
-      return null;
-    }
-
-    const lo = Math.min(a, b);
-    const hi = Math.max(a, b);
-
-    if (hi > lo) {
-      raw.push([lo, hi]);
+      slices.push([Math.min(a, b), Math.max(a, b)]);
     }
   }
 
-  return mergeIntervals(raw);
+  return slices;
 };
 
 const intervalOverlap = (
@@ -240,7 +235,8 @@ const findSplitPanels = (
 
 /** Partitions sibling arc panels into independent panels and angularly disjoint split-pie panels. */
 export const partitionPiePanels = (scenes: readonly Scene[]) => {
-  const intervals = scenes.map(panelIntervals);
+  const slices = scenes.map(panelSlices);
+  const intervals = slices.map(mergeIntervals);
   const covered: number[] = [];
   let commonLo = Number.NEGATIVE_INFINITY;
   let commonHi = Number.POSITIVE_INFINITY;
@@ -262,13 +258,9 @@ export const partitionPiePanels = (scenes: readonly Scene[]) => {
       ? findSplitPanels(intervals, covered)
       : new Set<number>();
 
-  const resolved: Scene[] = [];
+  const counts = slices.flatMap((panel, index) =>
+    split.has(index) ? [] : [panel.length]
+  );
 
-  for (const [index, scene] of scenes.entries()) {
-    if (!split.has(index)) {
-      resolved.push(scene);
-    }
-  }
-
-  return { hasSplit: split.size > 0, resolved };
+  return { hasSplit: split.size > 0, counts };
 };

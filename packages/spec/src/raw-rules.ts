@@ -1,7 +1,10 @@
+import type { Document } from "@stoplight/spectral-core";
 import { createRulesetFunction } from "@stoplight/spectral-core";
-import { Predicate } from "effect";
+import { Predicate, Schema } from "effect";
+import { field } from "vega";
 import type { Scope } from "vega";
 
+import { scaleTypeSchema } from "./dataset-lineage.ts";
 import { checkPalette } from "./spectral-functions.ts";
 
 /** Limits raw rules to group scopes, excluding lookalike keys in data and metadata. */
@@ -30,25 +33,46 @@ export const ordinalPalette = createRulesetFunction<{ range: string[] }, null>(
 
 const QUANTITATIVE = new Set(["linear", "pow", "sqrt", "symlog", "log"]);
 
+const scopedScales = (
+  document: Pick<Document, "data">,
+  path: readonly (string | number)[]
+) => {
+  const scales = new Map<string, string>();
+
+  for (let depth = 0; depth <= path.length; depth += 2) {
+    const local = field([...path.slice(0, depth), "scales"].join("."))(
+      document.data
+    );
+
+    if (Schema.is(Schema.Array(scaleTypeSchema))(local)) {
+      for (const scale of local) {
+        scales.set(scale.name, scale.type ?? "linear");
+      }
+    }
+  }
+
+  return scales;
+};
+
 /** Requires opposing labeled axes each used by a separate field-driven series in this scope. */
 export const opposingAxes = createRulesetFunction<Scope, null>(
   {
     input: {
       type: "object",
-      required: ["marks", "axes", "scales"],
+      required: ["marks", "axes"],
       properties: {
         marks: { type: "array", minItems: 2 },
-        scales: { type: "array", minItems: 2 },
         axes: { type: "array", minItems: 2 },
       },
     },
     options: null,
   },
-  ({ marks, axes, scales }, _, { path }) => {
+  ({ marks, axes }, _, { path, document }) => {
     if (!isGroupPath(path)) {
       return [];
     }
 
+    const scales = scopedScales(document, path);
     const used = new Set<string>();
 
     for (const mark of marks ?? []) {
@@ -76,11 +100,7 @@ export const opposingAxes = createRulesetFunction<Scope, null>(
       (axis) =>
         axis.labels !== false &&
         used.has(axis.scale) &&
-        (scales ?? []).some(
-          (scale) =>
-            scale.name === axis.scale &&
-            QUANTITATIVE.has(scale.type ?? "linear")
-        )
+        QUANTITATIVE.has(scales.get(axis.scale) ?? "")
     );
 
     const right = visible?.find(

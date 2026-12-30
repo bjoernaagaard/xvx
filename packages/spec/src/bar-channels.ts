@@ -89,7 +89,7 @@ const baseline = (
   if (!ctx.raw) {
     return (
       anchor.signal !== undefined ||
-      anchor.value !== undefined ||
+      anchor.value === 0 ||
       anchor.group !== undefined
     );
   }
@@ -113,23 +113,64 @@ const isVisitable = (ast: unknown): ast is VisitableExpression =>
   "visit" in ast &&
   Predicate.isFunction(ast["visit"]);
 
-const dynamic = (rule: ProductionRule | undefined) =>
-  array(rule).some((entry) => {
-    if (entry.signal === undefined) {
-      return false;
-    }
+const signalKind = ({ signal }: EndpointObject) => {
+  if (signal === undefined) {
+    return null;
+  }
 
-    const ast = parseExpression(entry.signal);
+  const ast = parseExpression(signal);
 
-    return (
-      isVisitable(ast) &&
-      ast.visit(
-        (node) =>
-          node.type === "Identifier" &&
-          (node.name === "datum" || node.name === "scale")
-      ) === 1
-    );
-  });
+  if (!isVisitable(ast)) {
+    return null;
+  }
+
+  const uses = (name: string) =>
+    ast.visit((node) => node.type === "Identifier" && node.name === name) === 1;
+
+  if (uses("datum")) {
+    return "dynamic";
+  }
+
+  if (!uses("scale")) {
+    return null;
+  }
+
+  return uses("domain") ? "domain" : "dynamic";
+};
+
+const signalBaseline = (
+  measure: EndpointObject,
+  axis: "x" | "y",
+  ctx: InheritedContext
+) => {
+  const { scale } = measure;
+
+  if (
+    !Predicate.isString(measure.field) ||
+    !isMagnitude(ctx, scale) ||
+    ctx.localScales.has(scale)
+  ) {
+    return null;
+  }
+
+  const origin = ctx.rangeStart(scale);
+  const farEdge = axis === "x" ? "x2" : "y2";
+
+  return Predicate.isNumber(origin) &&
+    ctx.scenes.length > 0 &&
+    ctx.scenes.every(
+      (scene) =>
+        scene !== undefined &&
+        scene.items.length > 0 &&
+        scene.items.every(
+          (item) =>
+            item[axis] === origin ||
+            (Predicate.hasProperty(item, farEdge) && item[farEdge] === origin)
+        )
+    )
+    ? scale
+    : null;
+};
 
 const scaledField = (rule: ProductionRule | undefined, ctx: InheritedContext) =>
   array(rule).some(
@@ -142,7 +183,9 @@ const ambiguous = (
   length: ProductionRule | undefined,
   ctx: InheritedContext
 ) => {
-  if ([first, second].some(dynamic)) {
+  if (
+    [first, second].flatMap(array).some((entry) => signalKind(entry) !== null)
+  ) {
     return true;
   }
 
@@ -156,12 +199,17 @@ const ambiguous = (
   );
 };
 
+const stackedPair = (
+  fields: ReadonlySet<string> | undefined,
+  first: string,
+  second: string
+) => first !== second && fields?.has(first) === true && fields.has(second);
+
 /** Distinguishes inapplicable intervals (false) from ambiguous magnitude encodings (null). */
 export const barScale = (
   update: typeof channelsSchema.Type,
   axis: "x" | "y",
   ctx: InheritedContext,
-  stacks: ReadonlySet<string>,
   dataName: string
 ) => {
   const first = update[axis];
@@ -175,13 +223,21 @@ export const barScale = (
     return ctx.raw && ambiguous(first, second, length, ctx) ? null : false;
   }
 
-  if (ctx.raw && [first, second].some(dynamic)) {
-    return null;
-  }
-
   const [measure, anchor] = Predicate.isString(first.field)
     ? [first, second]
     : [second, first];
+
+  if (ctx.raw) {
+    const kind = signalKind(anchor);
+
+    if (kind === "domain") {
+      return signalBaseline(measure, axis, ctx);
+    }
+
+    if (kind !== null || signalKind(measure) !== null) {
+      return null;
+    }
+  }
 
   const { scale, field } = measure;
 
@@ -198,9 +254,11 @@ export const barScale = (
       return null;
     }
 
-    return stacks.has(field) &&
-      stacks.has(anchor.field) &&
-      field !== anchor.field
+    return stackedPair(
+      ctx.lineage.stackFields.get(dataName),
+      field,
+      anchor.field
+    )
       ? scale
       : false;
   }
