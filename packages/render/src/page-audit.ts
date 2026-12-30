@@ -140,6 +140,7 @@ const runFrameAxe = async (
 const runPageAxe = async (page: Page, rootSelector?: string) => {
   // Upstream: AxeBuilder merges frame results in an extra context.newPage(), which Playwright rejects for browser.newPage() contexts; legacy mode avoids it and only loses coverage on pages with cross-origin frames. https://github.com/dequelabs/axe-core-npm/tree/develop/packages/playwright
   const builder = new AxeBuilder({ axeSource: AXE_SOURCE, page })
+    .options({ rules: { "frame-tested": { enabled: true } } })
     .withTags(AXE_TAGS)
     .setLegacyMode(page.frames().length === 1);
 
@@ -171,8 +172,13 @@ const detachCallerAxe = () => {
 
 const restoreCallerAxe = ({
   descriptor,
+  isLocked,
   value,
 }: ReturnType<typeof detachCallerAxe>) => {
+  if (isLocked) {
+    return;
+  }
+
   Reflect.deleteProperty(window, "axe");
 
   if (descriptor?.configurable === true) {
@@ -181,6 +187,8 @@ const restoreCallerAxe = ({
     Reflect.set(window, "axe", value);
   }
 };
+
+type DetachedAxeHandle = JSHandle<ReturnType<typeof detachCallerAxe>>;
 
 const attempt = <Value>(
   stage: RenderLintError["stage"],
@@ -194,12 +202,16 @@ const attempt = <Value>(
     try: run,
   });
 
-const restoreAxe = (
+const restoreFrameAxe = (
   frame: Frame,
-  detaching: Promise<JSHandle<ReturnType<typeof detachCallerAxe>>>
+  detaching: Promise<DetachedAxeHandle | null>
 ) =>
   attempt("axe", async () => {
     const callerAxe = await detaching;
+
+    if (callerAxe === null) {
+      return;
+    }
 
     try {
       await frame.evaluate(restoreCallerAxe, callerAxe);
@@ -211,6 +223,14 @@ const restoreAxe = (
     Effect.timeoutOption(RESTORE_TIMEOUT),
     Effect.ignore
   );
+
+const detachChildFrameAxe = async (childFrame: Frame) => {
+  try {
+    return await childFrame.evaluateHandle(detachCallerAxe);
+  } catch {
+    return null;
+  }
+};
 
 const auditTarget = (target: Page | Frame, rootSelector?: string) =>
   Effect.gen(function* auditFrame() {
@@ -230,8 +250,29 @@ const auditTarget = (target: Page | Frame, rootSelector?: string) =>
     const detaching = yield* Effect.acquireRelease(
       Effect.sync(() => ({
         callerAxe: frame.evaluateHandle(detachCallerAxe),
+        children:
+          page === null
+            ? []
+            : page
+                .frames()
+                .filter((candidate) => candidate !== frame)
+                .map((childFrame) => ({
+                  callerAxe: detachChildFrameAxe(childFrame),
+                  frame: childFrame,
+                })),
       })),
-      ({ callerAxe }) => restoreAxe(frame, callerAxe)
+      ({ callerAxe, children }) =>
+        Effect.forEach(
+          [{ callerAxe, frame }, ...children],
+          (entry) => restoreFrameAxe(entry.frame, entry.callerAxe),
+          { concurrency: "unbounded", discard: true }
+        )
+    );
+
+    yield* Effect.forEach(
+      detaching.children,
+      (child) => Effect.promise(async () => await child.callerAxe),
+      { concurrency: "unbounded", discard: true }
     );
 
     const axeResults = yield* attempt("axe", async (signal) => {
@@ -328,13 +369,13 @@ const toAxeDiagnostics = (axeResults: AxeResults, uri: string) => {
 /**
  * Audits the current state of a caller-owned Playwright `Page` or `Frame` with axe-core plus the XVX geometry, contrast, typography, table, and layout checks.
  *
- * The target is never navigated, resized, re-routed, or closed, and any `window.axe` already on the audited frame (the main frame of a `Page`) is restored afterwards, including on a timeout; a locked one that cannot be replaced fails with `RenderLintError`. Settle fonts, data, and animations first, and do not audit one target concurrently.
+ * The target is never navigated, resized, re-routed, or closed, and any writable `window.axe` already on the audited frame (and child frames of a `Page`) is restored afterwards, including on failure or timeout; a locked `window.axe` on the target frame fails with `RenderLintError`, while a locked child frame on a `Page` is left untouched and reported via axe-core's `cantTell` `a11y/frame-tested` notice when injection fails. Settle fonts, data, and animations first, and do not audit one target concurrently.
  *
  * With `rootSelector`, only content inside the matching elements is reported; ancestors are still read to resolve text backgrounds. The selector matches light DOM elements only; open shadow roots inside them are audited, closed ones cannot be. An empty, invalid, or unmatched selector fails with `RenderLintError`.
  *
  * A `Frame` is audited inside its own document, whatever its origin or nesting depth. Its parent and siblings are ignored, and selectors are relative to that document. Frames nested in it are not entered: each one in scope that is exposed to axe-core is reported as a `cantTell` `a11y/frame-tested` notice, so audit it separately. Nested frames hidden from assistive technology, such as with `aria-hidden="true"`, are skipped without a notice. A frame that is detached, has no rendered size (its own iframe or one around it is hidden or collapsed), or is sandboxed without `allow-scripts` fails with `RenderLintError`.
  *
- * On a `Page`, axe-core also covers child frames, but the XVX checks read only the main frame. Blank pages and pages with a strict CSP are supported. axe-core runs in legacy mode on pages without child frames. Pages with frames need axe-core's cross-frame mode, which briefly opens a blank page in the same context, so they must come from `browser.newContext()` rather than `browser.newPage()`.
+ * On a `Page`, axe-core also covers child frames (reporting uninjectable ones as `cantTell` `a11y/frame-tested`), but the XVX checks read only the main frame. Blank pages and pages with a strict CSP are supported. axe-core runs in legacy mode on pages without child frames. Pages with frames need axe-core's cross-frame mode, which briefly opens a blank page in the same context, so they must come from `browser.newContext()` rather than `browser.newPage()`.
  */
 export const lintRenderedPage = (
   target: Page | Frame,

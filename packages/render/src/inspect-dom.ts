@@ -20,6 +20,7 @@ import {
 export interface SvgTextSample {
   readonly angleDeg: number;
   readonly backgroundLayers: readonly string[] | null;
+  readonly cantTellReason: "mixed-tspan" | "use-instance" | null;
   readonly fill: string;
   readonly fontSizePx: number;
   readonly fontWeight: number;
@@ -30,7 +31,6 @@ export interface SvgTextSample {
   readonly minY: number;
   readonly svgKey: string;
   readonly text: string;
-  readonly textAnchor: string;
 }
 
 const hasVisibleStrokePaint = ({
@@ -62,14 +62,11 @@ export const inspectRenderedDom = async (
 
   try {
     const rawBoxes = await frame.evaluate(collectLabelBoxes, scope);
-
-    const boxes: RotatedLabelBox[] = rawBoxes.filter(
-      (box) => box.paint === null || hasVisibleSvgPaint(box.paint)
-    );
-
     const allRawTexts = await frame.evaluate(collectRawSvgTexts, scope);
 
-    const rawTexts = allRawTexts.filter((sample) => hasVisibleSvgPaint(sample));
+    const rawTexts = allRawTexts.filter(
+      (sample) => sample.cantTellReason !== null || hasVisibleSvgPaint(sample)
+    );
 
     const textIndices = rawTexts.map((item) => item.textIndex);
 
@@ -78,14 +75,31 @@ export const inspectRenderedDom = async (
       scope,
     });
 
-    const underlayCandidates = await frame.evaluate(
+    const underlayEvaluations = await frame.evaluate(
       collectSvgUnderlayCandidates,
       { indices: textIndices, scope }
     );
 
-    const svgTexts: SvgTextSample[] = rawTexts.map((sample, index) => {
+    const hiddenTextIndices = new Set<number>();
+    const svgTexts: SvgTextSample[] = [];
+
+    for (const [index, sample] of rawTexts.entries()) {
       const htmlLayers = ancestorLayers[index] ?? null;
-      const underlay = resolveUnderlayPaint(underlayCandidates[index] ?? []);
+      const rawUnderlay = underlayEvaluations[index];
+
+      const underlay =
+        sample.cantTellReason === "use-instance" || rawUnderlay === undefined
+          ? ({ kind: "unresolved" } as const)
+          : resolveUnderlayPaint(rawUnderlay);
+
+      if (underlay.kind === "hidden") {
+        if (sample.textIndex >= 0) {
+          hiddenTextIndices.add(sample.textIndex);
+        }
+
+        continue;
+      }
+
       let backgroundLayers: readonly string[] | null = htmlLayers;
 
       if (underlay.kind === "unresolved") {
@@ -97,9 +111,10 @@ export const inspectRenderedDom = async (
             : [...htmlLayers, underlay.fill];
       }
 
-      return {
+      svgTexts.push({
         angleDeg: sample.angleDeg,
         backgroundLayers,
+        cantTellReason: sample.cantTellReason,
         fill: sample.fill,
         fontSizePx: sample.fontSizePx,
         fontWeight: sample.fontWeight,
@@ -110,15 +125,24 @@ export const inspectRenderedDom = async (
         minY: sample.minY,
         svgKey: sample.svgKey,
         text: sample.text,
-        textAnchor: sample.textAnchor,
-      };
-    });
+      });
+    }
+
+    const boxes: RotatedLabelBox[] = rawBoxes.filter(
+      (box) =>
+        (box.paint === null || hasVisibleSvgPaint(box.paint)) &&
+        (box.textIndex === null || !hiddenTextIndices.has(box.textIndex))
+    );
 
     const tableCells = await frame.evaluate(collectTableCells, scope);
     const overflow = await frame.evaluate(collectOverflow, scope);
-
     const candidates = await frame.evaluate(collectFigureCandidates, scope);
-    const labelledSvgKeys = new Set(rawTexts.map((sample) => sample.svgKey));
+
+    const labelledSvgKeys = new Set(
+      svgTexts.flatMap((sample) =>
+        sample.cantTellReason === "use-instance" ? [] : [sample.svgKey]
+      )
+    );
 
     const uninspectableFigures = candidates.filter(
       ({ kind, pathPaints, svgKeys }) =>

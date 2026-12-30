@@ -2,6 +2,7 @@ import {
   compositeBackgroundColors,
   findLabelOverlaps,
   formatRuleCitations,
+  getColorAlpha,
   getRuleMetadata,
   measureContrast,
 } from "@xvx/core";
@@ -25,8 +26,36 @@ const BOLD_FONT_WEIGHT = 700;
 const MAX_LABEL_ROTATION_DEG = 30;
 const HALO_TOLERANCE_PX = 3;
 const TICK_EDGE_TOLERANCE_PX = 10;
-const MIN_VERTICAL_TICK_CLUSTER = 3;
-const RIGHT_ALIGN_VALUES = new Set(["-webkit-right", "end", "right"]);
+
+const makeDiagnostic = (
+  ruleId: string,
+  selector: string,
+  uri: string,
+  outcome: Diagnostic["outcome"],
+  message: string,
+  fallback: {
+    readonly fix: string;
+    readonly severity: Diagnostic["severity"];
+    readonly why: string;
+  },
+  fixOverride?: string
+) => {
+  const meta = getRuleMetadata(ruleId);
+
+  return {
+    citation: formatRuleCitations(ruleId),
+    fix: fixOverride ?? meta?.remediation ?? fallback.fix,
+    location: { selector, uri },
+    message,
+    outcome,
+    ruleId,
+    severity:
+      outcome === "cantTell"
+        ? "note"
+        : (meta?.defaultSeverity ?? fallback.severity),
+    why: meta?.expectation ?? fallback.why,
+  } satisfies Diagnostic;
+};
 
 // Gap: rbush indexes axis-aligned bounding boxes only, so rotated parallel labels need a 4-corner SAT filter to avoid false positives. https://github.com/mourner/rbush#readme
 const polygonsOverlap = (
@@ -75,47 +104,55 @@ const isCoincidentHaloBox = (a: LabelBox, b: LabelBox) =>
   Math.abs(a.maxX - b.maxX) <= HALO_TOLERANCE_PX &&
   Math.abs(a.maxY - b.maxY) <= HALO_TOLERANCE_PX;
 
-/** Detects colliding rendered label boxes while excluding coincident text halos and non-intersecting rotated labels. */
+const shouldSkipOverlap = (
+  overlap: { readonly a: LabelBox; readonly b: LabelBox },
+  fullA: RotatedLabelBox | undefined,
+  fullB: RotatedLabelBox | undefined
+) =>
+  (fullA?.groupId !== null &&
+    fullA?.groupId !== undefined &&
+    fullA.groupId === fullB?.groupId) ||
+  isCoincidentHaloBox(overlap.a, overlap.b) ||
+  ((fullA?.corners !== null || fullB?.corners !== null) &&
+    fullA !== undefined &&
+    fullB !== undefined &&
+    !polygonsOverlap(toPolygon(fullA), toPolygon(fullB)));
+
+/** Detects colliding rendered label boxes while excluding coincident text halos, same-label `<tspan>` runs, and non-intersecting rotated labels. */
 export const checkOverlaps = (
   boxes: readonly RotatedLabelBox[],
   uri: string
 ) => {
   const boxById = new Map(boxes.map((box) => [box.id, box]));
-  const ruleId = "layout/label-overlap";
-  const meta = getRuleMetadata(ruleId);
   const diagnostics: Diagnostic[] = [];
 
   for (const overlap of findLabelOverlaps(boxes)) {
-    if (isCoincidentHaloBox(overlap.a, overlap.b)) {
-      continue;
-    }
-
     const fullA = boxById.get(overlap.a.id);
     const fullB = boxById.get(overlap.b.id);
 
-    if (
-      fullA !== undefined &&
-      fullB !== undefined &&
-      (fullA.corners !== undefined || fullB.corners !== undefined) &&
-      !polygonsOverlap(toPolygon(fullA), toPolygon(fullB))
-    ) {
+    if (shouldSkipOverlap(overlap, fullA, fullB)) {
       continue;
     }
 
-    diagnostics.push({
-      citation: formatRuleCitations(ruleId),
-      fix:
-        meta?.remediation ??
-        "Reduce tick density, widen the figure, or abbreviate labels so text does not collide.",
-      location: { selector: `${overlap.a.id} & ${overlap.b.id}`, uri },
-      message: `Labels "${overlap.a.text}" and "${overlap.b.text}" overlap (${Math.round(overlap.overlapArea)}px²).`,
-      outcome: "failed",
-      ruleId,
-      severity: meta?.defaultSeverity ?? "error",
-      why:
-        meta?.expectation ??
-        "Overlapping text makes axis values and annotations illegible.",
-    });
+    const isRotated =
+      (fullA?.corners ?? null) !== null || (fullB?.corners ?? null) !== null;
+
+    diagnostics.push(
+      makeDiagnostic(
+        "layout/label-overlap",
+        `${fullA?.selector ?? overlap.a.id} & ${fullB?.selector ?? overlap.b.id}`,
+        uri,
+        "failed",
+        isRotated
+          ? `Labels "${overlap.a.text}" and "${overlap.b.text}" overlap.`
+          : `Labels "${overlap.a.text}" and "${overlap.b.text}" overlap (${Math.round(overlap.overlapArea)}px²).`,
+        {
+          fix: "Reduce tick density, widen the figure, or abbreviate labels so text does not collide.",
+          severity: "error",
+          why: "Overlapping text makes axis values and annotations illegible.",
+        }
+      )
+    );
   }
 
   return diagnostics;
@@ -124,23 +161,74 @@ export const checkOverlaps = (
 const isVerticalAxisAngle = (angleDeg: number) =>
   angleDeg >= 85 && angleDeg <= 95;
 
-const checkSvgContrastSample = (sample: SvgTextSample, uri: string) => {
-  const contrastId = "perception/svg-text-contrast";
-  const contrastMeta = getRuleMetadata(contrastId);
+const formatFailingContrast = (ratio: number, threshold: number) => {
+  const two = ratio.toFixed(2);
+
+  if (Number(two) < threshold) {
+    return two;
+  }
+
+  const three = ratio.toFixed(3);
+
+  return Number(three) < threshold
+    ? three
+    : (Math.floor(ratio * 100) / 100).toFixed(2);
+};
+
+const CONTRAST_FALLBACK = {
+  fix: "Adjust the SVG text fill or underlying surface color to reach WCAG 2.2 minimum contrast.",
+  severity: "error" as const,
+  why: "Low-contrast chart labels are unreadable for low-vision readers.",
+};
+
+const checkContrastAbstention = (sample: SvgTextSample, uri: string) => {
+  const ruleId = "perception/svg-text-contrast";
+
+  if (sample.cantTellReason === "use-instance") {
+    return makeDiagnostic(
+      ruleId,
+      sample.id,
+      uri,
+      "cantTell",
+      `SVG <use> element references <text> ("${sample.text}") whose shadow-tree paint cannot be verified from DOM styles.`,
+      CONTRAST_FALLBACK,
+      "Inspect the rendered <use> text contrast visually or inline the <text> element directly."
+    );
+  }
+
+  if (sample.cantTellReason === "mixed-tspan") {
+    return makeDiagnostic(
+      ruleId,
+      sample.id,
+      uri,
+      "cantTell",
+      `SVG text "${sample.text}" contains <tspan> runs with differing paint or typography.`,
+      CONTRAST_FALLBACK,
+      "Inspect each styled <tspan> contrast visually against the rendered background."
+    );
+  }
 
   if (sample.hasStroke) {
-    return {
-      citation: formatRuleCitations(contrastId),
-      fix: "Verify stroked or haloed SVG text contrast manually against the rendered paint.",
-      location: { selector: sample.id, uri },
-      message: `SVG text "${sample.text}" uses a text stroke/halo whose effective contrast cannot be measured from fill alone.`,
-      outcome: "cantTell",
-      ruleId: contrastId,
-      severity: "note",
-      why:
-        contrastMeta?.expectation ??
-        "Text halos alter effective edge contrast relative to the background.",
-    } satisfies Diagnostic;
+    return makeDiagnostic(
+      ruleId,
+      sample.id,
+      uri,
+      "cantTell",
+      `SVG text "${sample.text}" uses a text stroke/halo whose effective contrast cannot be measured from fill alone.`,
+      CONTRAST_FALLBACK,
+      "Verify stroked or haloed SVG text contrast manually against the rendered paint."
+    );
+  }
+
+  return null;
+};
+
+const checkSvgContrastSample = (sample: SvgTextSample, uri: string) => {
+  const ruleId = "perception/svg-text-contrast";
+  const abstention = checkContrastAbstention(sample, uri);
+
+  if (abstention !== null) {
+    return abstention;
   }
 
   const background =
@@ -149,18 +237,15 @@ const checkSvgContrastSample = (sample: SvgTextSample, uri: string) => {
       : compositeBackgroundColors(sample.backgroundLayers);
 
   if (background === null) {
-    return {
-      citation: formatRuleCitations(contrastId),
-      fix: "Verify SVG text contrast manually over gradients, translucent layers, or embedded images.",
-      location: { selector: sample.id, uri },
-      message: `SVG text "${sample.text}" sits over an unresolved background paint.`,
-      outcome: "cantTell",
-      ruleId: contrastId,
-      severity: "note",
-      why:
-        contrastMeta?.expectation ??
-        "Text contrast cannot be measured reliably against non-uniform or translucent surfaces.",
-    } satisfies Diagnostic;
+    return makeDiagnostic(
+      ruleId,
+      sample.id,
+      uri,
+      "cantTell",
+      `SVG text "${sample.text}" sits over an unresolved background paint.`,
+      CONTRAST_FALLBACK,
+      "Verify SVG text contrast manually over layered SVGs, gradients, translucent layers, or embedded images."
+    );
   }
 
   const metrics = measureContrast(
@@ -170,18 +255,15 @@ const checkSvgContrastSample = (sample: SvgTextSample, uri: string) => {
   );
 
   if (metrics === null) {
-    return {
-      citation: formatRuleCitations(contrastId),
-      fix: "Use a standard CSS color for SVG text fill so contrast can be verified.",
-      location: { selector: sample.id, uri },
-      message: `SVG text "${sample.text}" uses non-solid fill "${sample.fill}".`,
-      outcome: "cantTell",
-      ruleId: contrastId,
-      severity: "note",
-      why:
-        contrastMeta?.expectation ??
-        "Text contrast requires resolvable foreground and background colors.",
-    } satisfies Diagnostic;
+    return makeDiagnostic(
+      ruleId,
+      sample.id,
+      uri,
+      "cantTell",
+      `SVG text "${sample.text}" uses non-solid fill "${sample.fill}".`,
+      CONTRAST_FALLBACK,
+      "Use a standard CSS color for SVG text fill so contrast can be verified."
+    );
   }
 
   const isLargeText =
@@ -197,53 +279,54 @@ const checkSvgContrastSample = (sample: SvgTextSample, uri: string) => {
     return null;
   }
 
-  return {
-    citation: formatRuleCitations(contrastId),
-    fix: `Darken or lighten the SVG text fill (${sample.fill}) against background (${background}) to reach at least ${threshold}:1 WCAG contrast.`,
-    location: { selector: sample.id, uri },
-    message: `SVG text "${sample.text}" has ${metrics.wcag21.toFixed(2)}:1 contrast (minimum ${threshold}:1, APCA Lc ${metrics.apcaLc.toFixed(1)}).`,
-    outcome: "failed",
-    ruleId: contrastId,
-    severity: contrastMeta?.defaultSeverity ?? "error",
-    why:
-      contrastMeta?.expectation ??
-      "Low-contrast chart labels are unreadable for low-vision readers.",
-  } satisfies Diagnostic;
+  const isTranslucent =
+    sample.foregroundOpacity < 1 || (getColorAlpha(sample.fill) ?? 1) < 1;
+
+  const fix = isTranslucent
+    ? `Increase the text or ancestor opacity and/or adjust the SVG text fill (${sample.fill}) against background (${background}) to reach at least ${threshold}:1 WCAG contrast.`
+    : `Darken or lighten the SVG text fill (${sample.fill}) against background (${background}) to reach at least ${threshold}:1 WCAG contrast.`;
+
+  return makeDiagnostic(
+    ruleId,
+    sample.id,
+    uri,
+    "failed",
+    `SVG text "${sample.text}" has ${formatFailingContrast(metrics.wcag21, threshold)}:1 contrast (minimum ${threshold}:1, APCA Lc ${metrics.apcaLc.toFixed(1)}).`,
+    CONTRAST_FALLBACK,
+    fix
+  );
 };
 
-const isPartOfVerticalTickCluster = (
+const hasHorizontalVerticalPeer = (
   sample: SvgTextSample,
   samples: readonly SvgTextSample[]
 ) => {
-  if (sample.textAnchor === "middle") {
-    return false;
-  }
+  const sampleMidY = (sample.minY + sample.maxY) / 2;
 
-  let alignedMinCount = 0;
-  let alignedMaxCount = 0;
-
-  for (const other of samples) {
+  return samples.some((other) => {
     if (
+      other === sample ||
+      other.cantTellReason === "use-instance" ||
       other.svgKey !== sample.svgKey ||
-      other.textAnchor === "middle" ||
       !isVerticalAxisAngle(other.angleDeg)
     ) {
-      continue;
+      return false;
     }
 
-    if (Math.abs(other.minY - sample.minY) <= TICK_EDGE_TOLERANCE_PX) {
-      alignedMinCount += 1;
-    }
+    const otherMidY = (other.minY + other.maxY) / 2;
 
-    if (Math.abs(other.maxY - sample.maxY) <= TICK_EDGE_TOLERANCE_PX) {
-      alignedMaxCount += 1;
-    }
-  }
+    return (
+      Math.abs(other.minY - sample.minY) <= TICK_EDGE_TOLERANCE_PX ||
+      Math.abs(other.maxY - sample.maxY) <= TICK_EDGE_TOLERANCE_PX ||
+      Math.abs(otherMidY - sampleMidY) <= TICK_EDGE_TOLERANCE_PX
+    );
+  });
+};
 
-  return (
-    alignedMinCount >= MIN_VERTICAL_TICK_CLUSTER ||
-    alignedMaxCount >= MIN_VERTICAL_TICK_CLUSTER
-  );
+const ROTATION_FALLBACK = {
+  fix: "Switch to horizontal bars, wrap labels, or abbreviate text instead of rotating steeply.",
+  severity: "warning" as const,
+  why: "Steeply rotated labels slow scanning and strain legibility.",
 };
 
 /** Evaluates SVG text contrast and steep label rotation across extracted SVG text samples. */
@@ -252,40 +335,49 @@ export const checkSvgText = (
   uri: string
 ) => {
   const diagnostics: Diagnostic[] = [];
-  const rotationId = "layout/no-steep-rotated-labels";
-  const rotationMeta = getRuleMetadata(rotationId);
 
   for (const sample of samples) {
-    const contrastDiagnostic = checkSvgContrastSample(sample, uri);
+    const contrast = checkSvgContrastSample(sample, uri);
 
-    if (contrastDiagnostic !== null) {
-      diagnostics.push(contrastDiagnostic);
+    if (contrast !== null) {
+      diagnostics.push(contrast);
     }
-
-    const isVerticalTitle =
-      isVerticalAxisAngle(sample.angleDeg) &&
-      !isPartOfVerticalTickCluster(sample, samples);
 
     if (
-      !isVerticalTitle &&
-      sample.angleDeg > MAX_LABEL_ROTATION_DEG &&
-      sample.angleDeg < 180 - MAX_LABEL_ROTATION_DEG
+      sample.cantTellReason === "use-instance" ||
+      sample.angleDeg <= MAX_LABEL_ROTATION_DEG ||
+      sample.angleDeg >= 180 - MAX_LABEL_ROTATION_DEG
     ) {
-      diagnostics.push({
-        citation: formatRuleCitations(rotationId),
-        fix:
-          rotationMeta?.remediation ??
-          "Switch to horizontal bars, wrap labels, or abbreviate text instead of rotating steeply.",
-        location: { selector: sample.id, uri },
-        message: `SVG label "${sample.text}" is rotated ${Math.round(sample.angleDeg)} degrees (threshold ${MAX_LABEL_ROTATION_DEG} degrees).`,
-        outcome: "failed",
-        ruleId: rotationId,
-        severity: rotationMeta?.defaultSeverity ?? "warning",
-        why:
-          rotationMeta?.expectation ??
-          "Steeply rotated labels slow scanning and strain legibility.",
-      });
+      continue;
     }
+
+    if (isVerticalAxisAngle(sample.angleDeg)) {
+      if (hasHorizontalVerticalPeer(sample, samples)) {
+        diagnostics.push(
+          makeDiagnostic(
+            "layout/no-steep-rotated-labels",
+            sample.id,
+            uri,
+            "cantTell",
+            `SVG label "${sample.text}" is rotated ${Math.round(sample.angleDeg)} degrees in a horizontal row of vertical labels; verify it is not a rotated category tick.`,
+            ROTATION_FALLBACK
+          )
+        );
+      }
+
+      continue;
+    }
+
+    diagnostics.push(
+      makeDiagnostic(
+        "layout/no-steep-rotated-labels",
+        sample.id,
+        uri,
+        "failed",
+        `SVG label "${sample.text}" is rotated ${Math.round(sample.angleDeg)} degrees (threshold ${MAX_LABEL_ROTATION_DEG} degrees).`,
+        ROTATION_FALLBACK
+      )
+    );
   }
 
   return diagnostics;
@@ -297,48 +389,60 @@ export const checkNumericTableCells = (
   uri: string
 ) => {
   const diagnostics: Diagnostic[] = [];
-  const alignId = "table/numeric-right-align";
-  const tabularId = "table/tabular-nums";
-  const alignMeta = getRuleMetadata(alignId);
-  const tabularMeta = getRuleMetadata(tabularId);
 
   for (const cell of cells) {
     if (!NUMERIC_CELL.test(cell.text.trim())) {
       continue;
     }
 
-    if (!RIGHT_ALIGN_VALUES.has(cell.textAlign)) {
-      diagnostics.push({
-        citation: formatRuleCitations(alignId),
-        fix:
-          alignMeta?.remediation ??
-          "Apply `text-align: right` to numeric table columns.",
-        location: { selector: cell.selector, uri },
-        message: `Numeric table cell "${cell.text}" is aligned "${cell.textAlign}" instead of right.`,
-        outcome: "failed",
-        ruleId: alignId,
-        severity: alignMeta?.defaultSeverity ?? "warning",
-        why:
-          alignMeta?.expectation ??
-          "Right-aligned numbers let readers compare magnitudes down a column.",
-      });
+    if (cell.alignmentStatus === "not-right") {
+      diagnostics.push(
+        makeDiagnostic(
+          "table/numeric-right-align",
+          cell.selector,
+          uri,
+          "failed",
+          `Numeric table cell "${cell.text}" is aligned "${cell.reportedAlign}" instead of right.`,
+          {
+            fix: "Apply `text-align: right` to numeric table columns.",
+            severity: "warning",
+            why: "Right-aligned numbers let readers compare magnitudes down a column.",
+          }
+        )
+      );
+    } else if (cell.alignmentStatus === "uncertain") {
+      diagnostics.push(
+        makeDiagnostic(
+          "table/numeric-right-align",
+          cell.selector,
+          uri,
+          "cantTell",
+          `Numeric table cell "${cell.text}" uses layout styling ("${cell.reportedAlign}") whose right alignment cannot be confirmed from text-align alone.`,
+          {
+            fix: "Inspect this numeric cell visually to confirm digits align on the right edge.",
+            severity: "note",
+            why: "Right-aligned numbers let readers compare magnitudes down a column.",
+          },
+          "Inspect this numeric cell visually to confirm digits align on the right edge."
+        )
+      );
     }
 
-    if (!cell.fontVariantNumeric.includes("tabular-nums")) {
-      diagnostics.push({
-        citation: formatRuleCitations(tabularId),
-        fix:
-          tabularMeta?.remediation ??
-          "Set `font-variant-numeric: tabular-nums` on numeric table columns.",
-        location: { selector: cell.selector, uri },
-        message: `Numeric table cell "${cell.text}" does not enable tabular numerals.`,
-        outcome: "failed",
-        ruleId: tabularId,
-        severity: tabularMeta?.defaultSeverity ?? "warning",
-        why:
-          tabularMeta?.expectation ??
-          "Proportional digits misalign decimal columns vertically.",
-      });
+    if (!cell.hasTabularNums) {
+      diagnostics.push(
+        makeDiagnostic(
+          "table/tabular-nums",
+          cell.selector,
+          uri,
+          "failed",
+          `Numeric table cell "${cell.text}" does not enable tabular numerals.`,
+          {
+            fix: "Set `font-variant-numeric: tabular-nums` on numeric table columns.",
+            severity: "warning",
+            why: "Proportional digits misalign decimal columns vertically.",
+          }
+        )
+      );
     }
   }
 
@@ -346,58 +450,42 @@ export const checkNumericTableCells = (
 };
 
 /** Checks whether an audit root (the document or a scoped container) overflows horizontally. */
-export const checkOverflow = (overflow: OverflowMetrics, uri: string) => {
-  if (overflow.scrollWidth <= overflow.clientWidth) {
-    return [];
-  }
-
-  const ruleId = "dashboard/no-horizontal-overflow";
-  const meta = getRuleMetadata(ruleId);
-
-  return [
-    {
-      citation: formatRuleCitations(ruleId),
-      fix:
-        meta?.remediation ??
-        "Make figure containers responsive so the layout fits the viewport width.",
-      location: { selector: overflow.selector, uri },
-      message: `Rendered figure overflows horizontally (${overflow.scrollWidth}px content in ${overflow.clientWidth}px ${overflow.selector === "html" ? "viewport" : "container"}).`,
-      outcome: "failed",
-      ruleId,
-      severity: meta?.defaultSeverity ?? "warning",
-      why:
-        meta?.expectation ??
-        "Horizontal scrolling breaks single-screen glanceability.",
-    },
-  ] satisfies Diagnostic[];
-};
+export const checkOverflow = (overflow: OverflowMetrics, uri: string) =>
+  overflow.scrollWidth <= overflow.clientWidth
+    ? []
+    : [
+        makeDiagnostic(
+          "dashboard/no-horizontal-overflow",
+          overflow.selector,
+          uri,
+          "failed",
+          `Rendered figure overflows horizontally (${overflow.scrollWidth}px content in ${overflow.clientWidth}px ${overflow.selector === "html" ? "viewport" : "container"}).`,
+          {
+            fix: "Make figure containers responsive so the layout fits the viewport width.",
+            severity: "warning",
+            why: "Horizontal scrolling breaks single-screen glanceability.",
+          }
+        ),
+      ];
 
 /** Emits a `cantTell` notice when offline route interception aborted external resource requests. */
 export const checkBlockedResources = (
   blockedUrls: readonly string[],
   uri: string
-) => {
-  if (blockedUrls.length === 0) {
-    return [];
-  }
-
-  const ruleId = "render/offline-resource-blocked";
-  const meta = getRuleMetadata(ruleId);
-
-  return [
-    {
-      citation: formatRuleCitations(ruleId),
-      fix:
-        meta?.remediation ??
-        "Inline or bundle external scripts, stylesheets, and assets before running offline inspection.",
-      location: { selector: "document", uri },
-      message: `Blocked ${blockedUrls.length} external resource request(s) offline; rendered audit may be incomplete.`,
-      outcome: "cantTell",
-      ruleId,
-      severity: "note",
-      why:
-        meta?.expectation ??
-        "Offline isolation blocks external network dependencies that may affect rendering.",
-    },
-  ] satisfies Diagnostic[];
-};
+) =>
+  blockedUrls.length === 0
+    ? []
+    : [
+        makeDiagnostic(
+          "render/offline-resource-blocked",
+          "document",
+          uri,
+          "cantTell",
+          `Blocked ${blockedUrls.length} external resource request(s) offline; rendered audit may be incomplete.`,
+          {
+            fix: "Inline or bundle external scripts, stylesheets, and assets before running offline inspection.",
+            severity: "note",
+            why: "Offline isolation blocks external network dependencies that may affect rendering.",
+          }
+        ),
+      ];
