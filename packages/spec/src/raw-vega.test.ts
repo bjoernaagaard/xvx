@@ -58,7 +58,7 @@ const arc = {
   },
 };
 
-const slices = Array.from({ length: 6 }, (_, value) => ({ value }));
+const slices = Array.from({ length: 6 }, (_, index) => ({ value: index + 1 }));
 
 const pieData = {
   name: "table",
@@ -133,7 +133,7 @@ describe("offline Vega", () => {
   );
 
   effectTest(
-    "excludes heatmaps, brushes, intervals, histograms, log scales and overwritten enter channels",
+    "excludes heatmaps, brushes, intervals, bin endpoints, log scales and overwritten enter channels",
     Effect.gen(function* adversarial() {
       const rect = { type: "rect", from, style: "bar" };
       const tile = { field: "category", scale: "band" };
@@ -202,8 +202,6 @@ describe("offline Vega", () => {
               enter: {
                 x: { ...measure, field: "lo" },
                 x2: { ...measure, field: "hi" },
-                y: measure,
-                y2: baseline,
               },
             },
           },
@@ -224,6 +222,7 @@ describe("offline Vega", () => {
       });
 
       expect(many).toMatchObject([{ ruleId: pie, outcome: "failed" }]);
+      expect(many[0]?.location).toEqual({ uri });
 
       const filtered = yield* inspect({
         $schema: v5,
@@ -231,7 +230,7 @@ describe("offline Vega", () => {
           {
             ...pieData,
             transform: [
-              { type: "filter", expr: "datum.value > 0" },
+              { type: "filter", expr: "datum.value > 1" },
               ...pieData.transform,
             ],
           },

@@ -1,6 +1,10 @@
 import { createRulesetFunction } from "@stoplight/spectral-core";
-import type { IFunctionResult } from "@stoplight/spectral-core";
+import type {
+  IFunctionResult,
+  RulesetFunction,
+} from "@stoplight/spectral-core";
 import { findIndistinguishablePalettePairs } from "@xvx/core";
+import { Array, Predicate, Schema } from "effect";
 
 interface ColorEncodingInput {
   readonly scale?: {
@@ -111,8 +115,7 @@ export const paletteCvdFunction = createRulesetFunction<
   }
 );
 
-/** Spectral function flagging layered specs that resolve independent dual y-axes. */
-export const dualYAxisFunction = createRulesetFunction<DualYInput, null>(
+const independentY = createRulesetFunction<DualYInput, null>(
   {
     input: {
       properties: {
@@ -148,6 +151,37 @@ export const dualYAxisFunction = createRulesetFunction<DualYInput, null>(
     ] satisfies IFunctionResult[];
   }
 );
+
+const hasY = Schema.is(
+  Schema.Struct({
+    encoding: Schema.Struct({
+      y: Schema.Record(Schema.String, Schema.Unknown),
+    }),
+  })
+);
+
+/** Checks independent resolution only for layers with enabled y axes. */
+export const dualYAxisFunction: RulesetFunction<DualYInput, null> = async (
+  view,
+  options,
+  context
+) => {
+  if (!Array.isArray(view?.layer)) {
+    return [];
+  }
+
+  const axes = view.layer
+    .filter(hasY)
+    .filter(
+      ({ encoding: { y } }) =>
+        (Predicate.isString(y["field"]) || y["aggregate"] === "count") &&
+        y["axis"] !== false &&
+        y["axis"] !== null &&
+        y["scale"] !== null
+    );
+
+  return axes.length >= 2 ? await independentY(view, options, context) : [];
+};
 
 /** Spectral function flagging faceted or repeated small multiples with independent scales. */
 export const facetScalesFunction = createRulesetFunction<

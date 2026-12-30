@@ -102,7 +102,8 @@ describe("offline Vega", () => {
         { ruleId: "chart/bar-zero-baseline", outcome: "cantTell" },
         { ruleId: "chart/no-pie-high-cardinality", outcome: "failed" },
       ]);
-      expect(many[1]?.message).toContain("7 slices");
+      expect(many[0]?.fix).toContain("each panel");
+      expect(many[1]?.message).toContain("6 slices");
     })
   );
 

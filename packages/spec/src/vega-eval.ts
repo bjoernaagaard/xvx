@@ -50,12 +50,15 @@ export interface EvaluatedVegaSpec {
 
 interface ScaleWithDomain {
   readonly domain: () => readonly number[];
+  readonly range: () => readonly unknown[];
 }
 
 const isScaleWithDomain = (value: unknown): value is ScaleWithDomain =>
   Predicate.isFunction(value) &&
   "domain" in value &&
-  Predicate.isFunction(value.domain);
+  Predicate.isFunction(value.domain) &&
+  "range" in value &&
+  Predicate.isFunction(value.range);
 
 const readScaleDomainFromView = (view: View, scaleName: string) =>
   Effect.try({
@@ -255,6 +258,15 @@ export const runVega = (compiled: Spec, raw: boolean) =>
           raw,
           lineage: rootLineage,
           scenes: [sceneRoot(view)],
+          rangeStart: (name) => {
+            const scale: unknown = view.scale(name);
+
+            const start = isScaleWithDomain(scale)
+              ? scale.range()[0]
+              : undefined;
+
+            return Predicate.isNumber(start) ? start : undefined;
+          },
           blockedGroup: false,
           localScales: new Set(),
           defaultProjection,

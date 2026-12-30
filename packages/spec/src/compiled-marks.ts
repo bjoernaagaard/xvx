@@ -1,5 +1,5 @@
 import { Predicate, Schema } from "effect";
-import { array, extent, sceneVisit } from "vega";
+import { array, extent, field, sceneVisit } from "vega";
 import type { Scene } from "vega";
 
 import { barScale, scaleOrigin } from "./bar-channels.ts";
@@ -15,7 +15,7 @@ import {
   hasGeoAreaEncoding,
   partitionPiePanels,
 } from "./mark-encoding.ts";
-import type { EndpointObject, ProductionRule } from "./mark-encoding.ts";
+import type { ProductionRule } from "./mark-encoding.ts";
 
 const projectionSchema = Schema.Struct({
   name: Schema.String,
@@ -52,6 +52,7 @@ const compiledMarkSchema = Schema.Struct({
   transform: Schema.optional(
     Schema.Array(
       Schema.Struct({
+        field: Schema.optional(Schema.Unknown),
         projection: Schema.optional(Schema.String),
         type: Schema.optional(Schema.String),
       })
@@ -89,6 +90,7 @@ export interface CompiledTargets {
 
 export interface InheritedContext {
   readonly raw: boolean;
+  readonly rangeStart: (name: string) => number | undefined;
   readonly blockedGroup: boolean;
   readonly localScales: ReadonlySet<string>;
   readonly scenes: readonly (Scene | undefined)[];
@@ -103,7 +105,6 @@ export interface InheritedContext {
 const QUANTITATIVE_SCALES = new Set(["linear", "log", "pow", "sqrt", "symlog"]);
 
 const TEMPORAL_SCALES = new Set(["time", "utc"]);
-const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 
 const hasStyle = (style: CompiledMark["style"], name: string) =>
   Predicate.isString(style) ? style === name : (style?.includes(name) ?? false);
@@ -113,9 +114,6 @@ const firstEndpoint = (rule: ProductionRule | undefined) => {
 
   return first;
 };
-
-const extractFieldName = (field: EndpointObject["field"]) =>
-  Predicate.isString(field) ? field : undefined;
 
 const isScaleBlocked = (
   scaleName: string,
@@ -147,32 +145,22 @@ const inspectBarMark = (
     return;
   }
 
-  const bins = ctx.lineage.binFields.get(dataName) ?? EMPTY_STRING_SET;
-  const stacks = ctx.lineage.stackFields.get(dataName) ?? EMPTY_STRING_SET;
-  const endpoints = [update.x, update.x2, update.y, update.y2];
-
-  if (
-    endpoints.some((rule) =>
-      array(rule).some((entry) => bins.has(extractFieldName(entry.field) ?? ""))
-    )
-  ) {
-    return;
-  }
-
-  inspectAxes(update, ctx, targets, stacks, dataName);
-};
-
-const inspectAxes = (
-  update: typeof channelsSchema.Type,
-  ctx: InheritedContext,
-  targets: CompiledTargets,
-  stacks: ReadonlySet<string>,
-  dataName: string
-) => {
+  const bins = ctx.lineage.binFields.get(dataName);
   let ambiguous = false;
 
   for (const axis of ["y", "x"] as const) {
-    const scaleName = barScale(update, axis, ctx, stacks, dataName);
+    const endpoints = [update[axis], axis === "x" ? update.x2 : update.y2];
+
+    if (
+      bins &&
+      endpoints
+        .flatMap(array)
+        .some(({ field: name }) => Predicate.isString(name) && bins.has(name))
+    ) {
+      continue;
+    }
+
+    const scaleName = barScale(update, axis, ctx, dataName);
 
     if (scaleName === null) {
       ambiguous = true;
@@ -196,6 +184,17 @@ const inspectAxes = (
   }
 };
 
+const polygon = Schema.Struct({
+  type: Schema.Literals(["Polygon", "MultiPolygon"]),
+});
+
+const isArea = Schema.is(
+  Schema.Union([
+    polygon,
+    Schema.Struct({ type: Schema.Literal("Feature"), geometry: polygon }),
+  ])
+);
+
 const inspectChoroplethMark = (
   decoded: CompiledMark,
   ctx: InheritedContext,
@@ -209,21 +208,32 @@ const inspectChoroplethMark = (
     (entry) => entry.type === "geoshape"
   );
 
-  const isGeoMark =
-    (!ctx.raw && hasStyle(decoded.style, "geoshape")) ||
-    geoTransform !== undefined;
-
-  if (!isGeoMark) {
-    return;
-  }
-
   const update = decoded.encode?.update;
 
-  if (!hasGeoAreaEncoding(update)) {
+  if (!geoTransform || !hasGeoAreaEncoding(update)) {
     return;
   }
 
-  const projName = geoTransform?.projection ?? "projection";
+  if (
+    geoTransform.field !== undefined &&
+    !Predicate.isString(geoTransform.field)
+  ) {
+    return;
+  }
+
+  const geometry = field(geoTransform.field ?? "datum");
+
+  if (
+    !ctx.scenes.some(
+      (scene) =>
+        scene !== undefined &&
+        scene.items.some((item) => isArea(geometry(item)))
+    )
+  ) {
+    return;
+  }
+
+  const projName = geoTransform.projection ?? "projection";
 
   if (ctx.projections.get(projName) === null) {
     targets.hasUnresolvedProjection = true;
@@ -305,8 +315,7 @@ const inspectArc = (
     mark.type === "arc" &&
     mark.from?.data !== undefined &&
     !ctx.lineage.hierarchies.has(mark.from.data) &&
-    (!ctx.raw ||
-      ctx.lineage.pieDatasets.has(mark.from.data) ||
+    (ctx.lineage.pieDatasets.has(mark.from.data) ||
       [update.startAngle, update.endAngle].some((rule) =>
         array(rule).some(
           (entry) => entry.field !== undefined || entry.signal !== undefined
@@ -324,8 +333,7 @@ const inspectArc = (
       ? []
       : ctx.scenes.filter((scene): scene is Scene => scene !== undefined);
 
-    const { hasSplit, resolved } = partitionPiePanels(defined);
-    const counts = resolved.map((scene) => scene.items.length);
+    const { hasSplit, counts } = partitionPiePanels(defined);
 
     targets.pieMarks.push({
       blocked,
@@ -346,7 +354,12 @@ const childScenes = (
   const scenes: (Scene | undefined)[] = [];
   const name = mark.name === "" ? undefined : mark.name;
 
-  if (mark.type !== "group" && mark.type !== "arc") {
+  if (
+    mark.type !== "group" &&
+    mark.type !== "arc" &&
+    mark.type !== "shape" &&
+    !(ctx.raw && mark.type === "rect")
+  ) {
     return scenes;
   }
 
@@ -444,6 +457,7 @@ export const collectCompiledTargets = (
     const ctx: InheritedContext = {
       blockedGroup: isGroupBlocked(rawMark, inherited),
       raw: inherited.raw,
+      rangeStart: inherited.rangeStart,
       defaultProjection: inherited.defaultProjection,
       localScales: new Set([
         ...inherited.localScales,

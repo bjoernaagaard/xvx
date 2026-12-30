@@ -257,10 +257,20 @@ describe("offline applicability", () => {
       for (const mark of [
         rect({ y: [{ test: "datum.v>0", ...q }, { value: 0 }], y2: zero }),
         rect({ y: { signal: "scale('q', datum.v)" }, y2: zero }),
+        rect({ y: q, y2: { signal: "scale('q', datum.low)" } }),
+        rect({ y: q, y2: { signal: "scale('q', 20)" } }),
         rect({ y: { signal: "scale('q', datum.v)" }, height: { value: 10 } }),
         rect({ y: q, height: { signal: "height - scale('q', datum.v)" } }),
       ]) {
-        const res = yield* raw({ data, scales: [scale], marks: [mark] });
+        const res = yield* raw({
+          height: 100,
+          data: [
+            { name: "t", values: values.map((row) => ({ ...row, low: 20 })) },
+          ],
+          scales: [scale],
+          marks: [mark],
+        });
+
         expect(res).toMatchObject([uncertain]);
       }
 

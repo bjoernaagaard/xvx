@@ -37,7 +37,9 @@ const runSpectral = (source: string, uri: string, ruleset: Ruleset) =>
 
       spectral.setRuleset(ruleset);
 
-      return await spectral.run(new Document(source, Json, uri));
+      const document = new Document(source, Json, uri);
+
+      return { document, results: await spectral.run(document) };
     },
   });
 
@@ -124,8 +126,10 @@ const checkBarZeroBaseline = (evaluated: EvaluatedVegaSpec, uri: string) => {
     if (bar.domain === null) {
       diagnostics.push({
         citation: formatRuleCitations(ruleId),
-        fix: "Provide inline data or evaluate the chart with accessible data so XVX can verify the realized zero baseline.",
-        location: { path: `scale.${bar.scaleName}`, uri },
+        fix: bar.blocked
+          ? "Provide inline data so XVX can verify the realized zero baseline offline."
+          : `Check that the realized ${bar.axis}-axis domain includes zero in each panel.`,
+        location: { path: `encoding.${bar.axis}.scale`, uri },
         message: bar.blocked
           ? `Magnitude bar chart ${bar.axis}-axis scale '${bar.scaleName}' could not be evaluated because external data URL loading is disabled offline.`
           : `Magnitude bar chart ${bar.axis}-axis scale '${bar.scaleName}' domain could not be resolved.`,
@@ -241,7 +245,7 @@ const checkCompiledMaps = (evaluated: EvaluatedVegaSpec, uri: string) => {
       ruleId,
       severity: "note",
       outcome: "cantTell",
-      location: { uri, path: "projections" },
+      location: { uri },
       citation: formatRuleCitations(ruleId),
       message:
         "The choropleth projection is signal-driven and cannot be verified statically.",
@@ -261,7 +265,7 @@ const checkCompiledMaps = (evaluated: EvaluatedVegaSpec, uri: string) => {
         "Confirm the color field is normalized (rate, ratio, or density) rather than raw counts, or switch to proportional symbols.",
       location: { path: "encoding.color.field", uri },
       message:
-        "Choropleth color field normalization cannot be verified from the specification alone.",
+        "Choropleth field normalization cannot be verified from the specification alone.",
       outcome: "cantTell",
       ruleId,
       severity: meta?.defaultSeverity ?? "note",
@@ -297,7 +301,11 @@ const checkCompiledTimeSeries = (evaluated: EvaluatedVegaSpec, uri: string) => {
   );
 };
 
-const findings = (evaluated: EvaluatedVegaSpec, uri: string, raw: boolean) => {
+const findings = (
+  evaluated: EvaluatedVegaSpec,
+  uri: string,
+  document: Pick<Document, "getRangeForJsonPath">
+) => {
   const diagnostics = [
     ...checkBarZeroBaseline(evaluated, uri),
     ...checkPieCardinality(evaluated, uri),
@@ -315,24 +323,16 @@ const findings = (evaluated: EvaluatedVegaSpec, uri: string, raw: boolean) => {
     );
   }
 
-  if (!raw) {
-    return diagnostics;
-  }
+  const unit = document.getRangeForJsonPath(["mark"], false);
 
   return diagnostics.map((entry) => {
-    if (entry.ruleId === "chart/bar-zero-baseline") {
-      return { ...entry, location: { path: "scales", uri } };
-    }
+    const { path } = entry.location;
 
-    if (entry.ruleId === "map/no-mercator-choropleth") {
-      return { ...entry, location: { path: "projections", uri } };
-    }
-
-    if (entry.location.path?.startsWith("encoding.") === true) {
-      return { ...entry, location: { path: "marks", uri } };
-    }
-
-    return entry;
+    return unit &&
+      path !== undefined &&
+      document.getRangeForJsonPath(path.split("."), false)
+      ? entry
+      : { ...entry, location: { uri } };
   });
 };
 
@@ -371,7 +371,7 @@ const evaluationNotice = (
 /** Lints a Vega-Lite JSON specification offline using Spectral rules and native Vega evaluation. */
 export const lintVegaLiteSpec = (source: string, uri: string) =>
   Effect.gen(function* lintSpec() {
-    const results = yield* runSpectral(source, uri, liteChecks);
+    const { document, results } = yield* runSpectral(source, uri, liteChecks);
 
     const diagnostics = results
       .filter(
@@ -401,7 +401,7 @@ export const lintVegaLiteSpec = (source: string, uri: string) =>
 
     const all: readonly Diagnostic[] = [
       ...diagnostics,
-      ...findings(evaluated.success, uri, false),
+      ...findings(evaluated.success, uri, document),
     ];
 
     return all;
@@ -416,7 +416,11 @@ export const lintVegaSpec = (source: string, uri: string) =>
   Effect.gen(function* lintRaw() {
     const { spec, legacy } = yield* prepareVegaSource(source);
 
-    const validation = yield* runSpectral(source, uri, vegaValidation);
+    const { results: validation } = yield* runSpectral(
+      source,
+      uri,
+      vegaValidation
+    );
 
     if (validation.length > 0) {
       if (legacy) {
@@ -429,7 +433,7 @@ export const lintVegaSpec = (source: string, uri: string) =>
       });
     }
 
-    const results = yield* runSpectral(source, uri, vegaChecks);
+    const { document, results } = yield* runSpectral(source, uri, vegaChecks);
 
     const diagnostics = results
       .filter(
@@ -461,7 +465,7 @@ export const lintVegaSpec = (source: string, uri: string) =>
 
     const all: readonly Diagnostic[] = [
       ...diagnostics,
-      ...findings(evaluated.success, uri, true),
+      ...findings(evaluated.success, uri, document),
     ];
 
     return all;
