@@ -10,13 +10,13 @@ import {
   toSarifLog,
 } from "../index.ts";
 
-const encodeUri = (uri: string) =>
+const encodeUri = (uri: string, fragment?: string) =>
   toSarifLog(
     [
       {
         citation: "Wilke (2019), Ch. 17",
         fix: "Start the axis at zero.",
-        location: { uri },
+        location: { uri, fragment },
         message: "Bar chart baseline excludes zero.",
         outcome: "failed",
         ruleId: "chart/bar-zero-baseline",
@@ -60,6 +60,15 @@ describe("core perceptual, geometric, schema, and SARIF checks", () => {
     ]);
 
     expect(withInvalid).toHaveLength(0);
+  });
+
+  test("applies CVD simulations in linear light before comparing palette colors", () => {
+    const missed = findIndistinguishablePalettePairs(["#609060", "#c03060"]);
+    expect(missed[0]?.deficiency).toBe("deuteranopia");
+    expect(missed[0]?.deltaE2000).toBeCloseTo(6.59, 2);
+    expect(findIndistinguishablePalettePairs(["#303060", "#c03060"])).toEqual(
+      []
+    );
   });
 
   test("detects overlapping label boxes via rbush", () => {
@@ -142,19 +151,22 @@ describe("core perceptual, geometric, schema, and SARIF checks", () => {
   });
 
   test("keeps notebook cell fragments verbatim while encoding the artifact path", () => {
-    expect(encodeUri("chart.ipynb#cell=2&output=0")).toBe(
+    expect(encodeUri("chart.ipynb", "#cell=2&output=0")).toBe(
       "chart.ipynb#cell=2&output=0"
     );
-    expect(encodeUri("my dir/chart#1.ipynb#cell=12&output=3")).toBe(
+    expect(encodeUri("my dir/chart#1.ipynb", "#cell=12&output=3")).toBe(
       "my%20dir/chart%231.ipynb#cell=12&output=3"
     );
     expect(encodeUri("a#cell=1&output=2/b c.svg")).toBe(
       "a%23cell%3D1%26output%3D2/b%20c.svg"
     );
+    expect(encodeUri("a.ipynb#cell=0&output=2")).toBe(
+      "a.ipynb%23cell%3D0%26output%3D2"
+    );
     expect(encodeUri("a.ipynb#cell=x&output=2")).toBe(
       "a.ipynb%23cell%3Dx%26output%3D2"
     );
-    expect(encodeUri("a.ipynb#cell=0&output=0#cell=1&output=2")).toBe(
+    expect(encodeUri("a.ipynb#cell=0&output=0", "#cell=1&output=2")).toBe(
       "a.ipynb%23cell%3D0%26output%3D0#cell=1&output=2"
     );
   });

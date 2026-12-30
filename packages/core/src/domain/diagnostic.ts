@@ -19,6 +19,7 @@ export type DiagnosticSeverity = typeof diagnosticSeveritySchema.Type;
 
 export const diagnosticLocationSchema = Schema.Struct({
   column: Schema.optional(Schema.Finite),
+  fragment: Schema.optional(Schema.String),
   line: Schema.optional(Schema.Finite),
   path: Schema.optional(Schema.String),
   selector: Schema.optional(Schema.String),

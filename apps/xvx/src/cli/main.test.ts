@@ -15,10 +15,6 @@ const rulesListSchema = Schema.fromJsonString(
   Schema.Array(Schema.Struct({ id: Schema.String }))
 );
 
-const sarifEnvelopeSchema = Schema.fromJsonString(
-  Schema.Struct({ version: Schema.String })
-);
-
 const diagnosticsListSchema = Schema.fromJsonString(
   Schema.Array(diagnosticSchema)
 );
@@ -128,6 +124,7 @@ const runBatches = async () => {
     specs,
     text,
     mixedFailure,
+    singleFailure,
     unsupported,
     cleanBatch,
     single,
@@ -137,6 +134,7 @@ const runBatches = async () => {
     checkJson(clean, plain, truncated),
     runCli(["check", plain, truncated]),
     checkJson("missing.html", plain, malformed, "bad.csv", truncated),
+    runCli(["check", malformed, "--format", "sarif"]),
     checkJson(...unknownFiles),
     checkJson(clean, clean),
     checkJson(plain),
@@ -152,6 +150,7 @@ const runBatches = async () => {
     plain,
     rendered,
     single,
+    singleFailure,
     specs,
     svg,
     text,
@@ -286,7 +285,7 @@ describe("xvx CLI", () => {
     expect(specRes.exitCode).toBe(0);
     expect(
       Result.getOrThrow(
-        decodeLenientResult("cli.sarif", sarifEnvelopeSchema)(specRes.stdout)
+        decodeLenientResult("cli.sarif", sarifSchema)(specRes.stdout)
       ).version
     ).toBe("2.1.0");
 
@@ -391,6 +390,20 @@ describe("xvx check batches", () => {
     );
 
     expect([...new Set(uris)]).toEqual([svg, plain, html]);
+  });
+
+  test("emits a failed SARIF invocation for a lone rejected input", () => {
+    const { exitCode, stdout, stderr } = batches.singleFailure;
+    expect(exitCode).toBe(3);
+    const json = Schema.fromJsonString(Schema.Unknown);
+    const log = Result.getOrThrow(decodeLenientResult("sarif", json)(stdout));
+    const toolExecutionNotifications = [{ message: { text: stderr.trim() } }];
+
+    const invocations = [
+      { executionSuccessful: false, toolExecutionNotifications },
+    ];
+
+    expect(log).toMatchObject({ runs: [{ invocations, results: [] }] });
   });
 
   test("reports each input error, keeps later failures and gives exit 3 precedence over 1", () => {
