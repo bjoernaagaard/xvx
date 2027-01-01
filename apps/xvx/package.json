@@ -52,7 +52,7 @@
     }
   },
   "scripts": {
-    "test": "bun test --parallel=4 --isolate=modules"
+    "test": "bun test --parallel --isolate=modules"
   },
   "dependencies": {
     "@axe-core/playwright": "4.14.1",
