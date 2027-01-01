@@ -9,7 +9,7 @@
     "./testing": "./src/testing/effect-test.ts"
   },
   "scripts": {
-    "test": "bun test --parallel --isolate=modules"
+    "test": "bun test --parallel=4 --isolate=modules"
   },
   "dependencies": {
     "colorjs.io": "0.7.1",
